@@ -1,4 +1,3 @@
-// @ts-nocheck - S3-2 scaffolding, will be properly integrated after full refactor
 /**
  * guard-builder — 角色路由 + 记忆门控 + Hallucination 守卫
  *
@@ -12,8 +11,8 @@
 import { type MemoryGateOutput, decideMode, buildGuard } from '../../app/conversation/MemoryGate.js';
 import { classify, type RoleType } from '../../app/role/RoleClassifier.js';
 import { evaluateTransition, createInitialState, type TransitionState } from '../../app/role/TransitionManager.js';
-import type { DNA } from '../../m1/types/dna.js';
-import type { M3Decision } from '../../m3/types/perception.js';
+import type { DNA, EntityGene } from '../../m1/types/dna.js';
+import type { M3Decision, Perception24D } from '../../m3/types/perception.js';
 import type { ConversationTurn } from '../../m5/types/index.js';
 
 export type { MemoryGateOutput, RoleType, TransitionState };
@@ -31,8 +30,8 @@ export function getTransitionState(): TransitionState { return _transitionState;
  */
 export function classifyRole(
   message: string,
-  perception: Record<string, number>,
-  entities: Array<{ name: string; type: string }>,
+  perception: Perception24D,
+  entities: EntityGene[],
 ): RoleType {
   const classified = classify({
     message,
@@ -41,8 +40,9 @@ export function classifyRole(
     previousRole: _currentRole,
     consecutiveIntimateCount: _transitionState.consecutiveIntimate,
   });
-  _transitionState = evaluateTransition(_transitionState, classified, message);
-  _currentRole = _transitionState.currentRole;
+  const transition = evaluateTransition(_transitionState, classified, message);
+  _transitionState = transition.state;
+  _currentRole = transition.newRole;
   return _currentRole;
 }
 
@@ -80,8 +80,8 @@ export async function buildGuards(input: GuardBuilderInput): Promise<GuardBuilde
 
   // ① 角色分类
   const p = decision.enhanced.perception;
-  const entities = dna.entity_genes.map(g => ({ name: g.name, type: g.type }));
-  const role = classifyRole(message, p as any, entities);
+  const entities = dna.entity_genes;
+  const role = classifyRole(message, p, entities);
 
   // ② MemoryGate
   const isCasualChat = /^(在干嘛|忙什么|吃了吗|睡了|晚安|早安|早上好|晚上好|刚起来|下班|到家|今天天气|好开心|好难过|好累|心情|感觉|今天.*不错|今天.*好|嗯|好|行|对|是|好的|知道了|没事|算了|哈哈|嘿嘿|哎|唉)$/i.test(message.trim())

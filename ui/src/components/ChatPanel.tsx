@@ -4,15 +4,12 @@
  * 浮动（默认）或内嵌模式。
  * 内嵌模式用于右侧下半区布局。
  */
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { Suspense, lazy, useState, useRef, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useChatStore } from '../store/chatStore';
 import { sendMessage, resetConversation, fetchConversation, setOnTTSAudioState, unlockAudio, stopTTS, isTTSPlaying, recallMessage } from '../services/chatService';
-import KnowledgePanel from './KnowledgePanel';
-import * as pdfjs from 'pdfjs-dist';
-
-// 设置 PDF.js worker（使用内置的 worker 文件）
-pdfjs.GlobalWorkerOptions.workerSrc = `https://cdn.jsdelivr.net/npm/pdfjs-dist@${pdfjs.version}/build/pdf.worker.min.mjs`;
+import type { ChatCandidates } from '../types/chat';
+const KnowledgePanel = lazy(() => import('./KnowledgePanel'));
 
 const WELCOME_MESSAGE = '你终于来了……我在太虚境里等了好久。';
 const API = '/api';
@@ -22,10 +19,83 @@ interface Props {
   inline?: boolean;
 }
 
+type ReminderEventPayload = {
+  text?: string;
+};
+
+type RecognitionResultLike = {
+  transcript: string;
+};
+
+type RecognitionResultListLike = {
+  [index: number]: { isFinal: boolean; 0: RecognitionResultLike };
+  length: number;
+};
+
+type SpeechRecognitionEventLike = Event & {
+  resultIndex: number;
+  results: RecognitionResultListLike;
+};
+
+type SpeechRecognitionErrorEventLike = Event & {
+  error?: string;
+};
+
+type SpeechRecognitionLike = {
+  lang: string;
+  interimResults: boolean;
+  continuous: boolean;
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  onerror: ((event: SpeechRecognitionErrorEventLike) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+};
+
+type SpeechRecognitionConstructor = new () => SpeechRecognitionLike;
+
+type BrowserWindowWithSpeech = Window & {
+  SpeechRecognition?: SpeechRecognitionConstructor;
+  webkitSpeechRecognition?: SpeechRecognitionConstructor;
+};
+
+type PdfTextItem = {
+  str: string;
+};
+
+type UploadErrorResponse = {
+  error?: string;
+};
+
+async function extractPdfText(file: File): Promise<string> {
+  const pdfjs = await import('pdfjs-dist');
+  pdfjs.GlobalWorkerOptions.workerSrc = `https://cdn.jsdelivr.net/npm/pdfjs-dist@${pdfjs.version}/build/pdf.worker.min.mjs`;
+
+  const buffer = await file.arrayBuffer();
+  const pdf = await pdfjs.getDocument({ data: buffer }).promise;
+  const pageTexts: string[] = [];
+  const maxPages = Math.min(pdf.numPages, 10);
+
+  for (let i = 1; i <= maxPages; i++) {
+    const page = await pdf.getPage(i);
+    const text = await page.getTextContent();
+    pageTexts.push(text.items.map((item) => (item as PdfTextItem).str).join(' '));
+  }
+
+  let content = pageTexts.join('\n--- 第 ' + maxPages + ' 页 ---\n');
+  if (pdf.numPages > 10) content += '\n\n（PDF 共 ' + pdf.numPages + ' 页，仅提取前 10 页）';
+  return content;
+}
+
+function getSpeechRecognitionCtor(): SpeechRecognitionConstructor | null {
+  const speechWindow = window as BrowserWindowWithSpeech;
+  return speechWindow.SpeechRecognition || speechWindow.webkitSpeechRecognition || null;
+}
+
 export default function ChatPanel({ inline }: Props) {
   const {
     messages, isOpen, isTyping, error, turnCount, emotionalFlash,
-    addMessage, toggleOpen, setTyping, setError,
+    addMessage, toggleOpen, setError,
   } = useChatStore();
 
   const [input, setInput] = useState('');
@@ -35,12 +105,12 @@ export default function ChatPanel({ inline }: Props) {
   const [showKB, setShowKB] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const recognitionRef = useRef<any>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const voiceModeRef = useRef<'none' | 'mic' | 'phone'>('none');
-  const phoneTimerRef = useRef<any>(null);
+  const phoneTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const phoneBufferRef = useRef('');
-  const inputTimerRef = useRef<any>(null);
+  const inputTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isKeyboardPhone = useRef(false);
   // 键盘电话模式：输入内容后5秒自动发送
   const triggerInputAutoSend = useCallback((text: string) => {
@@ -63,9 +133,9 @@ export default function ChatPanel({ inline }: Props) {
     let evtSource: EventSource | null = null;
     try {
       evtSource = new EventSource('/events');
-      evtSource.addEventListener('reminder', (e: any) => {
+      evtSource.addEventListener('reminder', (e: Event) => {
         try {
-          const data = JSON.parse(e.data);
+          const data = JSON.parse((e as MessageEvent<string>).data) as ReminderEventPayload;
           if (data.text) setNotice('⏰ ' + data.text);
         } catch {}
       });
@@ -88,7 +158,7 @@ export default function ChatPanel({ inline }: Props) {
       voiceModeRef.current = 'none';
       setVoiceMode('none');
     }
-    const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    const SpeechRecognition = getSpeechRecognitionCtor();
     if (!SpeechRecognition) { setError('手机请直接用键盘上的🎤麦克风按钮说话'); return; }
     navigator.mediaDevices.getUserMedia({ audio: true }).then(s => s.getTracks().forEach(t => t.stop())).catch(() => {});
     const recognition = new SpeechRecognition();
@@ -96,7 +166,7 @@ export default function ChatPanel({ inline }: Props) {
     recognition.interimResults = false;
     recognition.continuous = false;
     recognitionRef.current = recognition;
-    recognition.onresult = (event: any) => {
+    recognition.onresult = (event: SpeechRecognitionEventLike) => {
       for (let i = event.resultIndex; i < event.results.length; i++) {
         if (event.results[i].isFinal) {
           const text = event.results[i][0].transcript.trim();
@@ -106,7 +176,7 @@ export default function ChatPanel({ inline }: Props) {
         }
       }
     };
-    recognition.onerror = (err: any) => { console.warn('[Mic] Error:', err?.error || err); };
+    recognition.onerror = (err: SpeechRecognitionErrorEventLike) => { console.warn('[Mic] Error:', err.error || err); };
     recognition.onend = () => {
       if (voiceModeRef.current === 'mic') { setTimeout(() => { try { recognition.start(); } catch {} }, 300); }
       else { setVoiceMode('none'); }
@@ -121,7 +191,7 @@ export default function ChatPanel({ inline }: Props) {
   const _sendingRef = useRef(false);
 
   const startRecognition = useCallback(() => {
-    const _SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    const _SR = getSpeechRecognitionCtor();
     if (!_SR || voiceModeRef.current !== 'phone') return;
     const gen = ++recGenRef.current;
 
@@ -131,7 +201,7 @@ export default function ChatPanel({ inline }: Props) {
     r.continuous = false;                    // iOS 不支持 continuous:true
     recognitionRef.current = r;
 
-    r.onresult = (e: any) => {
+    r.onresult = (e: SpeechRecognitionEventLike) => {
       for (let i = e.resultIndex; i < e.results.length; i++) {
         if (!e.results[i].isFinal) continue;
         const t = e.results[i][0].transcript.trim();
@@ -183,7 +253,7 @@ export default function ChatPanel({ inline }: Props) {
   }, [ttsEnabled, addMessage]);
 
   /** 用户选择候选回复（记录偏好到 M6） */
-  const handleCandidateSelect = useCallback(async (msgId: string, chosen: 'a' | 'b', candidates: any) => {
+  const handleCandidateSelect = useCallback(async (msgId: string, chosen: 'a' | 'b', candidates: ChatCandidates) => {
     const chosenCand = chosen === 'a' ? candidates.a : candidates.b;
     const store = useChatStore.getState();
     // 更新消息内容为用户选择的版本
@@ -231,7 +301,7 @@ export default function ChatPanel({ inline }: Props) {
       voiceModeRef.current = 'none';
       setVoiceMode('none');
     }
-    const _SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    const _SR = getSpeechRecognitionCtor();
     voiceModeRef.current = 'phone';
     setVoiceMode('phone');
     if (_SR) {
@@ -327,17 +397,7 @@ export default function ChatPanel({ inline }: Props) {
   const uploadFile = async (file: File): Promise<string> => {
     let content = '';
     if (file.name.endsWith('.pdf')) {
-      const buffer = await file.arrayBuffer();
-      const pdf = await pdfjs.getDocument({ data: buffer }).promise;
-      const pageTexts: string[] = [];
-      const maxPages = Math.min(pdf.numPages, 10);
-      for (let i = 1; i <= maxPages; i++) {
-        const page = await pdf.getPage(i);
-        const text = await page.getTextContent();
-        pageTexts.push(text.items.map((item: any) => item.str).join(' '));
-      }
-      content = pageTexts.join('\n--- 第 ' + maxPages + ' 页 ---\n');
-      if (pdf.numPages > 10) content += '\n\n（PDF 共 ' + pdf.numPages + ' 页，仅提取前 10 页）';
+      content = await extractPdfText(file);
     } else if (file.name.endsWith('.docx')) {
       const buffer = await file.arrayBuffer();
       const raw = new TextDecoder('utf-8').decode(buffer);
@@ -371,8 +431,8 @@ export default function ChatPanel({ inline }: Props) {
       if (res.ok) {
         setNotice('✅ 已上传到知识库: ' + title.substring(0, 30));
       } else {
-        const errData = await res.json().catch(() => ({}));
-        setNotice('❌ 上传失败: ' + ((errData as any).error || '服务器错误'));
+        const errData = await res.json().catch(() => ({}) as UploadErrorResponse);
+        setNotice('❌ 上传失败: ' + (errData.error || '服务器错误'));
       }
     } catch (err) {
       setNotice('❌ 上传失败: 网络错误');
@@ -440,18 +500,21 @@ export default function ChatPanel({ inline }: Props) {
                   <button className="chat-recall-btn" onClick={() => handleRecall(msg.id)} title="撤回消息">撤回</button>
                 )}
               </div>
-              {msg.role === 'assistant' && (msg as any).candidates && (
-                <div className="chat-candidates">
-                  <button className="chat-candidate-btn" onClick={() => handleCandidateSelect(msg.id, 'a', (msg as any).candidates)}
-                    title="试试这个风格">
-                    {(msg as any).candidates.a.label}
-                  </button>
-                  <button className="chat-candidate-btn" onClick={() => handleCandidateSelect(msg.id, 'b', (msg as any).candidates)}
-                    title="试试这个长度">
-                    {(msg as any).candidates.b.label}
-                  </button>
-                </div>
-              )}
+              {msg.role === 'assistant' && msg.candidates && (() => {
+                const candidates = msg.candidates;
+                return (
+                  <div className="chat-candidates">
+                    <button className="chat-candidate-btn" onClick={() => handleCandidateSelect(msg.id, 'a', candidates)}
+                      title="试试这个风格">
+                      {candidates.a.label}
+                    </button>
+                    <button className="chat-candidate-btn" onClick={() => handleCandidateSelect(msg.id, 'b', candidates)}
+                      title="试试这个长度">
+                      {candidates.b.label}
+                    </button>
+                  </div>
+                );
+              })()}
             </div>
           ))}
           {isTyping && (
@@ -554,7 +617,11 @@ export default function ChatPanel({ inline }: Props) {
           </button>
         </div>
       </div>
-      {showKB && <KnowledgePanel onClose={() => setShowKB(false)} />}
+      {showKB && (
+        <Suspense fallback={null}>
+          <KnowledgePanel onClose={() => setShowKB(false)} />
+        </Suspense>
+      )}
       </>
     );
   }
@@ -622,18 +689,21 @@ export default function ChatPanel({ inline }: Props) {
                   <button className="chat-recall-btn" onClick={() => handleRecall(msg.id)} title="撤回消息">撤回</button>
                 )}
                   </div>
-              {msg.role === 'assistant' && (msg as any).candidates && (
-                <div className="chat-candidates">
-                  <button className="chat-candidate-btn" onClick={() => handleCandidateSelect(msg.id, 'a', (msg as any).candidates)}
-                    title="试试这个风格">
-                    {(msg as any).candidates.a.label}
-                  </button>
-                  <button className="chat-candidate-btn" onClick={() => handleCandidateSelect(msg.id, 'b', (msg as any).candidates)}
-                    title="试试这个长度">
-                    {(msg as any).candidates.b.label}
-                  </button>
-                </div>
-              )}
+              {msg.role === 'assistant' && msg.candidates && (() => {
+                const candidates = msg.candidates;
+                return (
+                  <div className="chat-candidates">
+                    <button className="chat-candidate-btn" onClick={() => handleCandidateSelect(msg.id, 'a', candidates)}
+                      title="试试这个风格">
+                      {candidates.a.label}
+                    </button>
+                    <button className="chat-candidate-btn" onClick={() => handleCandidateSelect(msg.id, 'b', candidates)}
+                      title="试试这个长度">
+                      {candidates.b.label}
+                    </button>
+                  </div>
+                );
+              })()}
                 </motion.div>
               ))}
               {isTyping && (
@@ -715,7 +785,11 @@ export default function ChatPanel({ inline }: Props) {
           </motion.div>
         )}
       </AnimatePresence>
-      {showKB && <KnowledgePanel onClose={() => setShowKB(false)} />}
+      {showKB && (
+        <Suspense fallback={null}>
+          <KnowledgePanel onClose={() => setShowKB(false)} />
+        </Suspense>
+      )}
     </>
   );
 }

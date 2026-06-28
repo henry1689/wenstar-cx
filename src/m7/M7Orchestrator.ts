@@ -302,13 +302,12 @@ export class M7Orchestrator {
       const sqlite = typeof storage.getSQLite === 'function' ? storage.getSQLite() : null;
       if (!sqlite) return;
 
-      // 从 FamilyGraph 读取所有人名
-      // 直接查家庭图谱数据库
-      const persons = sqlite.queryAll("SELECT name, properties FROM nodes WHERE type = 'person' AND name != '我'");
-      if (!persons || persons.length === 0) return;
+      const personNames = typeof fg.getAllPersonNames === 'function'
+        ? fg.getAllPersonNames().filter((name) => name && name !== '我')
+        : [];
+      if (personNames.length === 0) return;
 
-      for (const person of persons) {
-        const name = person.name;
+      for (const name of personNames) {
         // 检查知识库中是否已有此人物的梦境摘要
         const existing = await kb.search('人物梦境: ' + name, 1);
         if (existing && existing.length > 0) continue;

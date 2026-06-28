@@ -8,9 +8,10 @@
  *   私密情绪倾诉 → 验证亲密语气正确触发
  *
  * 使用: node tests/regression-suite.cjs
- * 依赖: 后端 localhost:3000 运行中
+ * 依赖: 后端运行中（默认 localhost:3000，可由 WENSTAR_PORT 覆盖）
  */
 const http = require('http');
+const PORT = parseInt(process.env.WENSTAR_PORT || '3000', 10);
 
 const TESTS = [
   // ===== 人物描述场景 =====
@@ -63,7 +64,7 @@ function post(msg) {
   return new Promise(resolve => {
     const d = JSON.stringify({ message: msg, tts: false });
     const r = http.request({
-      hostname: 'localhost', port: 3000, path: '/api/chat',
+      hostname: 'localhost', port: PORT, path: '/api/chat',
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(d) },
     }, res => {
@@ -82,7 +83,7 @@ function post(msg) {
 
 async function main() {
   console.log('=== 全链路回归测试套件 (20轮) ===');
-  console.log('服务器: http://localhost:3000\n');
+  console.log(`服务器: http://localhost:${PORT}\n`);
 
   let passed = 0, failed = 0;
   for (let i = 0; i < TESTS.length; i++) {

@@ -1,5 +1,26 @@
 import { create } from 'zustand';
-import type { NeuralData, NeuralNode } from '../types/neural';
+import type { NeuralData, NeuralNode, NeuralConnection } from '../types/neural';
+import type { BackendHealthResponse } from '../types/backend';
+import type { BackgroundMode } from '../utils/neuralRuntimeProfile';
+
+const BACKGROUND_MODE_STORAGE_KEY = 'wenstar.background-mode';
+
+function loadBackgroundMode(): BackgroundMode {
+  if (typeof window === 'undefined') {
+    return 'auto';
+  }
+
+  const saved = window.localStorage.getItem(BACKGROUND_MODE_STORAGE_KEY);
+  return saved === 'lightweight' || saved === 'interactive' ? saved : 'auto';
+}
+
+function persistBackgroundMode(mode: BackgroundMode): void {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  window.localStorage.setItem(BACKGROUND_MODE_STORAGE_KEY, mode);
+}
 
 /** 全局神经可视化状态 */
 interface NeuralStore {
@@ -18,6 +39,7 @@ interface NeuralStore {
   particleCount: number;
   connectionCount: number;
   somaticIntensity: number;
+  backgroundMode: BackgroundMode;
 
   // 动作
   setNeuralData: (data: NeuralData) => void;
@@ -27,20 +49,14 @@ interface NeuralStore {
   setFps: (fps: number) => void;
   setLoading: (loading: boolean) => void;
   setError: (error: string | null) => void;
+  setBackgroundMode: (mode: BackgroundMode) => void;
 
   // 后端健康
-  backendHealth: {
-    connected: boolean;
-    lastCheck: number;
-    memory: { heapUsedMB: number; heapTotalMB: number };
-    conversations: number;
-    storageRecords: number;
-    maintenance: { compaction: string | null; gc: string | null };
-  } | null;
-  setBackendHealth: (health: any) => void;
+  backendHealth: BackendHealthResponse | null;
+  setBackendHealth: (health: BackendHealthResponse) => void;
 
   // 生成模拟数据（离线回退）
-  generateMockData: (count: number) => NeuralData;
+  generateMockData: (count: number, maxConnectionsPerNode?: number) => NeuralData;
 }
 
 /** 生成随机节点 */
@@ -57,10 +73,14 @@ function randomNode(id: number): NeuralNode {
 }
 
 /** 计算节点间连接 */
-function computeConnections(nodes: NeuralNode[], threshold = 5.5): NeuralConnection[] {
+function computeConnections(nodes: NeuralNode[], threshold = 5.5, maxConnectionsPerNode = Number.POSITIVE_INFINITY): NeuralConnection[] {
   const connections: NeuralConnection[] = [];
+  const nodeDegrees = new Uint16Array(nodes.length);
   for (let i = 0; i < nodes.length; i++) {
     for (let j = i + 1; j < nodes.length; j++) {
+      if (nodeDegrees[i] >= maxConnectionsPerNode || nodeDegrees[j] >= maxConnectionsPerNode) {
+        continue;
+      }
       const dx = nodes[i].x - nodes[j].x;
       const dy = nodes[i].y - nodes[j].y;
       const dz = nodes[i].z - nodes[j].z;
@@ -68,6 +88,8 @@ function computeConnections(nodes: NeuralNode[], threshold = 5.5): NeuralConnect
       if (dist < threshold) {
         const strength = 1 - dist / threshold;
         connections.push({ source: i, target: j, strength });
+        nodeDegrees[i]++;
+        nodeDegrees[j]++;
       }
     }
   }
@@ -87,6 +109,7 @@ export const useNeuralStore = create<NeuralStore>((set) => ({
   particleCount: 0,
   connectionCount: 0,
   somaticIntensity: 0,
+  backgroundMode: loadBackgroundMode(),
 
   backendHealth: null,
   setBackendHealth: (health) => set({ backendHealth: health }),
@@ -105,10 +128,14 @@ export const useNeuralStore = create<NeuralStore>((set) => ({
   setFps: (fps) => set({ fps }),
   setLoading: (loading) => set({ isLoading: loading }),
   setError: (error) => set({ error, isLoading: false }),
+  setBackgroundMode: (mode) => {
+    persistBackgroundMode(mode);
+    set({ backgroundMode: mode });
+  },
 
-  generateMockData: (count: number) => {
+  generateMockData: (count: number, maxConnectionsPerNode = Number.POSITIVE_INFINITY) => {
     const nodes = Array.from({ length: count }, (_, i) => randomNode(i));
-    const connections = computeConnections(nodes);
+    const connections = computeConnections(nodes, 5.5, maxConnectionsPerNode);
     return { nodes, connections, timestamp: Date.now() };
   },
 }));

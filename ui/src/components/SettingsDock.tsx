@@ -7,6 +7,11 @@
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { fetchKeys, saveKey, removeKey, type KeyEntry } from '../services/settingsService';
+import { useNeuralStore } from '../store/neuralStore';
+import {
+  getBackgroundModeLabel,
+  type BackgroundMode,
+} from '../utils/neuralRuntimeProfile';
 
 const KEY_PRESETS = [
   { name: 'DEEPSEEK_API_KEY', label: 'DeepSeek API Key' },
@@ -14,8 +19,16 @@ const KEY_PRESETS = [
   { name: 'RESEARCH_API_URL', label: '搜索 API 地址' },
   { name: 'RESEARCH_API_KEY', label: '搜索 API Key' },
 ];
+const ENABLE_NEURAL_3D_BUILD = import.meta.env.VITE_ENABLE_NEURAL_3D !== 'false';
+
+function getTtsBaseUrl(): string {
+  if (typeof window === 'undefined') return 'http://localhost:8765';
+  return `${window.location.protocol}//${window.location.hostname}:8765`;
+}
 
 export default function SettingsDock() {
+  const backgroundMode = useNeuralStore((s) => s.backgroundMode);
+  const setBackgroundMode = useNeuralStore((s) => s.setBackgroundMode);
   const [isOpen, setIsOpen] = useState(false);
   const [keys, setKeys] = useState<KeyEntry[]>([]);
   const [adding, setAdding] = useState(false);
@@ -25,6 +38,7 @@ export default function SettingsDock() {
   const [ttsVoices, setTtsVoices] = useState<{id:string;name:string;gender:string;locale:string;engine?:string}[]>([]);
   const [ttsVoice, setTtsVoice] = useState('zh-CN-XiaoxiaoNeural');
   const [ttsStatus, setTtsStatus] = useState('');
+  const ttsBaseUrl = getTtsBaseUrl();
 
   const loadKeys = async () => {
     try {
@@ -37,22 +51,23 @@ export default function SettingsDock() {
 
   // 加载 TTS 声音列表（仅 Edge-TTS，其他引擎已移除）
   const loadVoices = async () => {
+    setTtsStatus('检测中...');
     try {
-      const res = await fetch('http://localhost:8765/voices');
+      const res = await fetch(`${ttsBaseUrl}/voices`, { signal: AbortSignal.timeout(4000) });
       if (!res.ok) { setTtsStatus('TTS 服务未连接'); return; }
       const data = await res.json();
       setTtsVoices(data.voices || []);
       setTtsVoice(data.current || 'zh-CN-XiaoxiaoNeural');
-      setTtsStatus('在线');
+      setTtsStatus((data.voices?.length ?? 0) > 0 ? '在线' : '在线，但未返回音色');
     } catch { setTtsStatus('TTS 服务未连接'); }
   };
-  useEffect(() => { if (isOpen) loadVoices(); }, [isOpen]);
+  useEffect(() => { if (isOpen) loadVoices(); }, [isOpen, ttsBaseUrl]);
 
   const handleVoiceChange = async (voiceId: string) => {
     setTtsVoice(voiceId);
     setTtsStatus('切换中...');
     try {
-      const res = await fetch('http://localhost:8765/voice', {
+      const res = await fetch(`${ttsBaseUrl}/voice`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ voice: voiceId }),
@@ -95,6 +110,10 @@ export default function SettingsDock() {
     loadKeys();
   };
 
+  const handleBackgroundModeChange = (mode: BackgroundMode) => {
+    setBackgroundMode(mode);
+  };
+
   const handlePreset = (name: string) => {
     setNewName(name);
     const preset = KEY_PRESETS.find(k => k.name === name);
@@ -133,12 +152,13 @@ export default function SettingsDock() {
             transition={{ type: 'spring', damping: 25, stiffness: 300 }}
             style={{
               position: 'fixed', left: 54, bottom: 12, zIndex: 99,
-              width: 400, maxHeight: '70vh',
+              width: 'min(400px, calc(100vw - 72px))', maxHeight: '70vh',
               background: 'rgba(10,12,16,0.94)',
               border: '1px solid rgba(180,195,210,0.1)',
               borderRadius: 12,
               padding: 14,
-              overflow: 'hidden',
+              overflowX: 'hidden',
+              overflowY: 'auto',
               display: 'flex', flexDirection: 'column',
               backdropFilter: 'blur(12px)',
               boxShadow: '0 8px 32px rgba(0,0,0,0.6)',
@@ -147,7 +167,7 @@ export default function SettingsDock() {
           >
             {/* 标题 */}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-              <span style={{ fontSize: 11, color: 'rgba(180,195,210,0.8)', letterSpacing: 1 }}>⚙ 设置 · API Key</span>
+              <span style={{ fontSize: 11, color: 'rgba(180,195,210,0.8)', letterSpacing: 1 }}>⚙ 设置 · 背景 / API Key / TTS</span>
               <span style={{ fontSize: 9, color: 'rgba(255,255,255,0.2)' }}>v0.1</span>
             </div>
 
@@ -263,20 +283,16 @@ export default function SettingsDock() {
               </button>
             )}
 
-            {/* ── TTS 语音设置（仅 Edge-TTS） ── */}
             <div style={{
               marginTop: 10, paddingTop: 8,
               borderTop: '1px solid rgba(255,255,255,0.04)',
             }}>
               <div style={{ fontSize: 9, color: 'rgba(180,195,210,0.5)', marginBottom: 6 }}>
-                🎤 语音合成 · Edge-TTS
-              </div>
-              <div style={{ fontSize: 9, color: 'rgba(180,195,210,0.5)', marginBottom: 6 }}>
-                音色
+                背景模式
               </div>
               <select
-                value={ttsVoice}
-                onChange={e => handleVoiceChange(e.target.value)}
+                value={backgroundMode}
+                onChange={e => handleBackgroundModeChange(e.target.value as BackgroundMode)}
                 style={{
                   width: '100%', padding: '5px 8px', borderRadius: 6,
                   border: '1px solid rgba(180,195,210,0.12)',
@@ -284,14 +300,67 @@ export default function SettingsDock() {
                   fontSize: 9, outline: 'none', fontFamily: 'inherit',
                 }}
               >
+                <option value="auto">自动</option>
+                <option value="lightweight">轻量星图</option>
+                <option value="interactive" disabled={!ENABLE_NEURAL_3D_BUILD}>交互 3D</option>
+              </select>
+              <div style={{ fontSize: 8, color: 'rgba(180,195,210,0.38)', marginTop: 4 }}>
+                当前选择：{getBackgroundModeLabel(backgroundMode)}。
+                {ENABLE_NEURAL_3D_BUILD
+                  ? ' 自动模式会按设备能力决定是否启用 3D。'
+                  : ' 当前为轻量构建，3D 背景不可用。'}
+              </div>
+            </div>
+
+            {/* ── TTS 语音设置（仅 Edge-TTS） ── */}
+            <div style={{
+              marginTop: 10, paddingTop: 8,
+              borderTop: '1px solid rgba(255,255,255,0.04)',
+            }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                <div style={{ fontSize: 9, color: 'rgba(180,195,210,0.5)' }}>
+                  🎤 语音合成 · Edge-TTS
+                </div>
+                <button
+                  onClick={() => void loadVoices()}
+                  style={{
+                    border: '1px solid rgba(180,195,210,0.12)',
+                    background: 'rgba(255,255,255,0.03)',
+                    color: 'rgba(180,195,210,0.7)',
+                    borderRadius: 6,
+                    fontSize: 8,
+                    padding: '3px 6px',
+                    cursor: 'pointer',
+                    fontFamily: 'inherit',
+                  }}
+                  title="重新获取音色列表"
+                >刷新</button>
+              </div>
+              <div style={{ fontSize: 9, color: 'rgba(180,195,210,0.5)', marginBottom: 6 }}>
+                音色
+              </div>
+              <select
+                value={ttsVoice}
+                onChange={e => handleVoiceChange(e.target.value)}
+                disabled={ttsVoices.length === 0}
+                style={{
+                  width: '100%', padding: '5px 8px', borderRadius: 6,
+                  border: '1px solid rgba(180,195,210,0.12)',
+                  background: 'rgba(0,0,0,0.3)', color: '#c0c0c0',
+                  fontSize: 9, outline: 'none', fontFamily: 'inherit',
+                }}
+              >
+                {ttsVoices.length === 0 && (
+                  <option value="">未获取到音色列表</option>
+                )}
                 {ttsVoices.map(v => (
                   <option key={v.id} value={v.id}>
                     {v.name} ({v.gender} · {v.locale})
                   </option>
                 ))}
               </select>
-              <div style={{ fontSize: 8, color: ttsStatus === '在线' ? '#4ade80' : '#f87171', marginTop: 4 }}>
-                {ttsStatus}
+              <div style={{ fontSize: 8, color: ttsStatus.startsWith('在线') ? '#4ade80' : '#f87171', marginTop: 4 }}>
+                {ttsStatus} · {ttsBaseUrl}
               </div>
             </div>
           </motion.div>

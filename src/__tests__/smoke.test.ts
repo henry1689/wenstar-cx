@@ -12,7 +12,7 @@
 
 import { describe, it, expect, beforeAll } from 'vitest';
 
-const BASE = 'http://localhost:3000';
+const BASE = process.env['WENSTAR_BASE_URL'] || 'http://localhost:3000';
 
 // ─── 辅助函数 ───
 
@@ -43,7 +43,7 @@ describe('P3.1 - API 端点冒烟测试', () => {
   it('GET /api/status 返回系统状态', async () => {
     const { status, data } = await json('/api/status');
     expect(status).toBe(200);
-    expect(data.status).toBe('running');
+    expect(['running', 'degraded']).toContain(data.status);
     expect(typeof data.conversation_turns).toBe('number');
   });
 

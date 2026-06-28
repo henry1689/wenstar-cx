@@ -9,7 +9,7 @@
  * 未连接后端时显示占位提示。
  */
 import { useRef, useEffect, useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion } from 'framer-motion';
 import { useThoughtStore, MODULE_META } from '../store/thoughtStore';
 import { startPolling, stopPolling } from '../services/thoughtService';
 
@@ -21,6 +21,7 @@ export default function ThoughtStream() {
   const [isPaused, setIsPaused] = useState(false);
   const translateY = useRef(0);
   const rafRef = useRef<number>(0);
+  const renderedEntries = entries.length === 0 ? [] : Array.from({ length: 4 }, () => entries).flat();
 
   // 首次挂载时启动 M6-M8 轮询
   useEffect(() => {
@@ -32,29 +33,33 @@ export default function ThoughtStream() {
   }, []);
 
   // 无缝循环滚动：复制一份内容 = 双倍高度
-  // translateY 从 0 到 -50%，瞬间归零（内容相同，视觉无缝）
   useEffect(() => {
     const el = scrollRef.current;
     if (!el || entries.length === 0) return;
+    translateY.current = 0;
+    el.style.transform = 'translateY(0px)';
+
     // 用 requestAnimationFrame 驱动 transform
-    const speed = 0.002; // px/frame ≈ 原速1/3
+    const speed = entries.length <= 6 ? 0.55 : 0.35; // 条目少时稍快，避免像静止
 
     const tick = () => {
       if (!el) { rafRef.current = requestAnimationFrame(tick); return; }
       if (!isPaused) {
+        const loopCopies = renderedEntries.length / entries.length;
+        const loopHeight = loopCopies > 0 ? el.scrollHeight / loopCopies : 0;
         translateY.current -= speed;
-        // 当第一份完全移出（-50%），瞬间归零
-        if (translateY.current <= -50) {
+        // 当第一份完全移出时，瞬间归零（内容相同，视觉无缝）
+        if (loopHeight > 0 && Math.abs(translateY.current) >= loopHeight) {
           translateY.current = 0;
         }
-        el.style.transform = `translateY(${translateY.current}%)`;
+        el.style.transform = `translateY(${translateY.current}px)`;
       }
       rafRef.current = requestAnimationFrame(tick);
     };
 
     rafRef.current = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafRef.current);
-  }, [entries, isPaused]);
+  }, [entries, isPaused, renderedEntries.length]);
 
   const hasData = entries.length > 0;
 
@@ -62,8 +67,8 @@ export default function ThoughtStream() {
     <div className="panel thought-panel">
       <h2 className="panel-title">
         <span className="accent-orange">◇</span> 思维流
-        {latestModules.m7?.total_pending > 0 && (
-          <span className="thought-badge">{latestModules.m7.total_pending}</span>
+        {(latestModules.m7?.total_pending ?? 0) > 0 && (
+          <span className="thought-badge">{latestModules.m7?.total_pending ?? 0}</span>
         )}
       </h2>
 
@@ -106,7 +111,7 @@ export default function ThoughtStream() {
 
         {/* 双倍内容实现无缝循环 */}
         <div className="thought-stream-track" ref={scrollRef}>
-          {[...entries, ...entries].map((entry, idx) => {
+          {renderedEntries.map((entry, idx) => {
             const meta = MODULE_META[entry.module];
             return (
               <motion.div

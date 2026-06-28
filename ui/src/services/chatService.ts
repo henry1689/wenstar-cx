@@ -7,6 +7,8 @@
  */
 import { useChatStore } from '../store/chatStore';
 import { pushChatModules } from './thoughtService';
+import type { ChatResponse } from '../types/chat';
+import type { BackendHealthResponse } from '../types/backend';
 
 // TTS 音频状态回调（用于 ChatPanel 暂停/恢复语音识别，防止回声死循环）
 let _onTTSAudioState: ((state: 'playing' | 'idle') => void) | null = null;
@@ -30,7 +32,7 @@ const _playerAudio = new Audio();
 _playerAudio.volume = 0.8;
 let _audioUnlocked = false;
 let _ttsPlaying = false;
-let _playTimer: any = null;
+let _playTimer: (() => void) | null = null;
 
 /** 在用户首次交互时调用，解锁音频播放（解决手机自动播放限制） */
 export function unlockAudio() {
@@ -52,19 +54,6 @@ export function waitTTSDone(): Promise<void> {
 // 通过 Vite proxy (/api → localhost:3000) 转发请求
 const API_BASE = '/api';
 
-interface ChatResponse {
-  reply: string;
-  turn_count: number;
-  m1: any;
-  m3: any;
-  m4: any;
-  m5: any;
-  emotionalFlash?: boolean;
-  triggeredMemoryId?: string | null;
-  audio_url?: string | null;
-  candidates?: any;
-}
-
 /** 发送消息给玉瑶（SSE 流式输出） */
 export function sendMessageStream(message: string): void {
   const store = useChatStore.getState();
@@ -75,8 +64,7 @@ export function sendMessageStream(message: string): void {
   store.addMessage('user', message.trim());
 
   // SSE 通过生产服务器代理转发（相对路径，兼容公网隧道）
-  // const SSE_BASE removed - using relative path
-  const eventSource = new EventSource(`${SSE_BASE}/api/chat/stream?message=${encodeURIComponent(message.trim())}`);
+  const eventSource = new EventSource(`${API_BASE}/chat/stream?message=${encodeURIComponent(message.trim())}`);
 
   eventSource.onmessage = (event) => {
     try {
@@ -88,7 +76,6 @@ export function sendMessageStream(message: string): void {
       } else if (data.type === 'done') {
         store.finalizeStreamMessage();
         store.setTyping(false);
-        pushChatModules({ turn_count: store.turnCount, emotionalFlash: false });
         eventSource.close();
       }
     } catch {}
@@ -169,7 +156,7 @@ export async function fetchStatus() {
 export async function fetchHealth() {
   const res = await fetch(`${API_BASE}/health`);
   if (!res.ok) throw new Error(`Health error: ${res.status}`);
-  return res.json();
+  return res.json() as Promise<BackendHealthResponse>;
 }
 
 /** 重置对话 */

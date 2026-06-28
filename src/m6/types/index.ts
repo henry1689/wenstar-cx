@@ -16,6 +16,7 @@ export interface Preference {
   mentionCount: number;
   lastMentioned: string;  // ISO8601
   source_entities: string[];
+  last_provenance?: MutationProvenance;
 }
 
 export interface Boundary {
@@ -48,8 +49,46 @@ export interface M6SelfModel {
   preferences: Preference[];
   boundaries: Boundary[];
   narrative_layers: NarrativeLayer[];
+  mutation_audit: MutationAuditEntry[];
+  quarantined_preferences: QuarantinedPreferenceMutation[];
+  rollback_snapshots: string[];
   version: string;
   last_updated: string;
+}
+
+export interface MutationProvenance {
+  source: 'conversation' | 'maintenance' | 'manual' | 'decay' | 'system';
+  recorded_at: string;
+  source_message?: string;
+  trigger_event?: string;
+  confidence?: number;
+}
+
+export interface MutationAuditEntry {
+  id: string;
+  action: 'update_traits' | 'upsert_preference' | 'remove_preference' | 'add_boundary' | 'add_narrative' | 'quarantine_preference' | 'reset' | 'rollback';
+  target: string;
+  reason: string;
+  timestamp: string;
+  snapshot_path?: string | null;
+  provenance?: MutationProvenance;
+}
+
+export interface QuarantinedPreferenceMutation {
+  name: string;
+  attempted_type: 'like' | 'dislike';
+  reason: string;
+  created_at: string;
+  source_message?: string;
+  e1_pleasure?: number;
+  existing_type?: 'like' | 'dislike';
+  existing_strength?: number;
+  provenance?: MutationProvenance;
+}
+
+export interface MutationWriteOptions {
+  reason?: string;
+  provenance?: MutationProvenance;
 }
 
 export interface EvolutionSignal {

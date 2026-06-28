@@ -72,6 +72,7 @@ export class SQLiteAdapter {
   private db: SqlJsDatabase | null = null;
   private dbPath: string;
   private ready = false;
+  private blackDiamondFtsAvailable = false;
   /** 批量 flush：累计写次数，每 N 次或每 T 秒才落盘 */
   private _dirtyCount = 0;
   private _flushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -125,6 +126,7 @@ export class SQLiteAdapter {
     try { this.db.run("ALTER TABLE memories ADD COLUMN primary_emotion TEXT"); } catch { /* 列已存在 */ }
     try { this.db.run("ALTER TABLE memories ADD COLUMN secondary_emotions TEXT"); } catch { /* 列已存在 */ }
     try { this.db.run("ALTER TABLE memories ADD COLUMN promoted_to_diamond INTEGER DEFAULT 0"); } catch { /* 列已存在 */ }
+    try { this.db.run("ALTER TABLE memories ADD COLUMN dna_root_id TEXT"); } catch { /* 列已存在 */ }
 
     // 索引迁移：emotion 列可能在新库中已在 DDL 中创建，旧库需通过迁移创建
     try { this.db.run("CREATE INDEX IF NOT EXISTS idx_memories_emotion ON memories(primary_emotion)"); } catch { /* 列不存在或索引已存在 */ }
@@ -191,8 +193,10 @@ export class SQLiteAdapter {
         is_compacted INTEGER DEFAULT 0,
         is_test INTEGER DEFAULT 0
       )`);
+      this.ensureConversationFields();
       this.db.run("CREATE INDEX IF NOT EXISTS idx_conv_timestamp ON conversations(timestamp DESC)");
       this.db.run("CREATE INDEX IF NOT EXISTS idx_conv_seq ON conversations(seq_pos)");
+      this.db.run("CREATE INDEX IF NOT EXISTS idx_conv_summary ON conversations(is_summary)");
       this.db.run("CREATE INDEX IF NOT EXISTS idx_conv_dna_root ON conversations(dna_root_id)");
       this.db.run("CREATE INDEX IF NOT EXISTS idx_conv_dg ON conversations(dialog_group_id)");
     } catch (e) { console.warn('[SQLite] conversations 表创建失败:', e); }
@@ -202,7 +206,16 @@ export class SQLiteAdapter {
       this.db.run("CREATE VIRTUAL TABLE IF NOT EXISTS black_diamond_fts USING fts5(summary, tags, content='black_diamond', content_rowid='rowid')");
       // 同步已有数据到 FTS5 索引（首次运行时）
       this.db.run("INSERT OR IGNORE INTO black_diamond_fts(rowid, summary, tags) SELECT rowid, summary, tags FROM black_diamond");
-    } catch (e) { console.warn('[SQLite] FTS5 索引初始化失败:', e); }
+      this.blackDiamondFtsAvailable = true;
+    } catch (e) {
+      this.blackDiamondFtsAvailable = false;
+      const message = e instanceof Error ? e.message : String(e);
+      if (/no such module: fts5/i.test(message)) {
+        console.warn('[SQLite] FTS5 不可用，黑钻检索降级为 LIKE:', message);
+      } else {
+        console.warn('[SQLite] FTS5 索引初始化失败:', e);
+      }
+    }
 
     this.ready = true;
     console.log(`[SQLiteAdapter] 初始化完成: ${this.dbPath}`);
@@ -211,9 +224,24 @@ export class SQLiteAdapter {
   /** 获取原始 sql.js 实例（供 ConversationDB 共享） */
   getDb(): any { return this.db; }
 
+  private ensureConversationFields(): void {
+    if (!this.db) return;
+    try { this.db.run("ALTER TABLE conversations ADD COLUMN is_summary INTEGER DEFAULT 0"); } catch {}
+    try { this.db.run("ALTER TABLE conversations ADD COLUMN summary_of_range TEXT"); } catch {}
+    try { this.db.run("ALTER TABLE conversations ADD COLUMN dna_root_id TEXT"); } catch {}
+    try { this.db.run("ALTER TABLE conversations ADD COLUMN dialog_group_id TEXT"); } catch {}
+    try { this.db.run("ALTER TABLE conversations ADD COLUMN dialog_round INTEGER DEFAULT 0"); } catch {}
+    try { this.db.run("ALTER TABLE conversations ADD COLUMN is_compacted INTEGER DEFAULT 0"); } catch {}
+    try { this.db.run("ALTER TABLE conversations ADD COLUMN is_test INTEGER DEFAULT 0"); } catch {}
+  }
+
   close(): void {
     if (this.db) this.db.close();
     this.ready = false;
+  }
+
+  hasBlackDiamondFts(): boolean {
+    return this.blackDiamondFtsAvailable;
   }
 
   // ─── 砂金库：全量对话活档案 ───

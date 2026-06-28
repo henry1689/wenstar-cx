@@ -6,12 +6,14 @@
  */
 import { useState, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { fetchKnowledgeList, searchKnowledge, deleteKnowledge, uploadFile, type KnowledgeItem } from '../services/knowledgeService';
+import { fetchKnowledgeList, fetchKnowledgeItem, deleteKnowledge, uploadFile, type KnowledgeItem } from '../services/knowledgeService';
 
 export default function KnowledgeBase() {
   const [isOpen, setIsOpen] = useState(false);
   const [items, setItems] = useState<KnowledgeItem[]>([]);
+  const [selected, setSelected] = useState<KnowledgeItem | null>(null);
   const [loading, setLoading] = useState(false);
+  const [detailLoading, setDetailLoading] = useState(false);
   const [keyword, setKeyword] = useState('');
   const [dragging, setDragging] = useState(false);
 
@@ -31,9 +33,28 @@ export default function KnowledgeBase() {
 
   useEffect(() => { if (isOpen) load(); }, [isOpen, load]);
 
+  useEffect(() => {
+    if (!isOpen) {
+      setSelected(null);
+    }
+  }, [isOpen]);
+
   const handleDelete = async (id: string) => {
     await deleteKnowledge(id);
+    if (selected?.id === id) {
+      setSelected(null);
+    }
     load();
+  };
+
+  const handleView = async (id: string) => {
+    setDetailLoading(true);
+    try {
+      const item = await fetchKnowledgeItem(id);
+      setSelected(item);
+    } finally {
+      setDetailLoading(false);
+    }
   };
 
   const handleFileDrop = async (e: React.DragEvent) => {
@@ -169,7 +190,23 @@ export default function KnowledgeBase() {
                   fontSize: 9, lineHeight: 1.4,
                 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span style={{ color: '#e0e0e0', fontWeight: 600 }}>{item.title}</span>
+                    <button
+                      onClick={() => handleView(item.id)}
+                      style={{
+                        color: '#e0e0e0',
+                        fontWeight: 600,
+                        background: 'none',
+                        border: 'none',
+                        padding: 0,
+                        cursor: 'pointer',
+                        textAlign: 'left',
+                        fontSize: 9,
+                        flex: 1,
+                      }}
+                      title="查看全文"
+                    >
+                      {item.title}
+                    </button>
                     <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
                       <span style={{ fontSize: 7, color: 'rgba(255,255,255,0.25)', background: 'rgba(255,255,255,0.04)', padding: '1px 4px', borderRadius: 3 }}>
                         {item.source_type}
@@ -189,6 +226,45 @@ export default function KnowledgeBase() {
                   </div>
                 </div>
               ))}
+            </div>
+
+            {/* 详情查看 */}
+            <div style={{
+              marginTop: 8,
+              borderTop: '1px solid rgba(255,255,255,0.08)',
+              paddingTop: 8,
+              minHeight: 140,
+              maxHeight: '26vh',
+              overflowY: 'auto',
+            }}>
+              {detailLoading && (
+                <div style={{ fontSize: 9, color: 'rgba(255,255,255,0.35)' }}>正在加载内容…</div>
+              )}
+              {!detailLoading && !selected && (
+                <div style={{ fontSize: 9, color: 'rgba(255,255,255,0.22)' }}>点击上方条目标题可查看全文内容</div>
+              )}
+              {!detailLoading && selected && (
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
+                    <div style={{ color: '#f0f4ff', fontSize: 10, fontWeight: 600 }}>{selected.title}</div>
+                    <div style={{ color: 'rgba(255,255,255,0.35)', fontSize: 8 }}>{selected.source_type}</div>
+                  </div>
+                  <div style={{ color: 'rgba(255,255,255,0.45)', fontSize: 8, marginBottom: 6 }}>
+                    {new Date(selected.created_at).toLocaleString()}
+                  </div>
+                  <pre style={{
+                    margin: 0,
+                    whiteSpace: 'pre-wrap',
+                    wordBreak: 'break-word',
+                    color: '#cbd5e1',
+                    fontSize: 9,
+                    lineHeight: 1.6,
+                    fontFamily: 'inherit',
+                  }}>
+                    {selected.content || '（内容为空）'}
+                  </pre>
+                </div>
+              )}
             </div>
           </motion.div>
         )}

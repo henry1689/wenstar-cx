@@ -29,7 +29,7 @@ export class L2ContentExtractor {
       return 'emotion_valence_zone';
     }
     if (locusPath.startsWith('user.family')) {
-      return 'social_schema_zone';
+      return 'language_semantic_zone';
     }
     if (locusPath.startsWith('user.work')) {
       return 'language_semantic_zone';

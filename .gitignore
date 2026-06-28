@@ -21,7 +21,11 @@
 .vs/
 .vscode/
 Thumbs.db
-data/
+data/*
+!data/lexicons/
+data/lexicons/*
+!data/lexicons/emotion_lexicon.json
+!data/lexicons/l0_routing.json
 dist/
 node_modules/
 npm-debug.log*

@@ -4,6 +4,7 @@
 
 import type { M4Context } from '../m4/types/index.js';
 import type { LLMProvider, CognitionObject, StrategyConfig, ConversationTurn } from './types/index.js';
+import type { SelfSnapshot } from '../core/types.js';
 import { CognitionAssembler } from './CognitionAssembler.js';
 import { StrategySelector } from './StrategySelector.js';
 import { MockLLMProvider } from './MockLLMProvider.js';
@@ -33,7 +34,13 @@ export class M5Orchestrator {
    * @param knowledgeBase 知识库内容
    * @param userMessage 用户当前消息（用于场景记忆更新）
    */
-  async orchestrate(m4ctx: M4Context, conversationHistory?: ConversationTurn[], knowledgeBase?: string, userMessage?: string): Promise<string> {
+  async orchestrate(
+    m4ctx: M4Context,
+    conversationHistory?: ConversationTurn[],
+    knowledgeBase?: string,
+    userMessage?: string,
+    selfSnapshot?: SelfSnapshot,
+  ): Promise<string> {
     // Step 1: 认知组装（纯函数）
     const cognition = this.assembler.assemble(m4ctx);
 
@@ -60,7 +67,7 @@ export class M5Orchestrator {
     let usedMockFallback = false;
     try {
       const currentTime = new Date().toISOString();
-      const result = await this.llm.generate({ strategy, cognition, conversationHistory, knowledgeBase: combinedKnowledge, currentTime, userMessage });
+      const result = await this.llm.generate({ strategy, cognition, conversationHistory, knowledgeBase: combinedKnowledge, currentTime, userMessage, selfSnapshot });
       draft = result.text;
       // 检查是否太短或为 fallback 回复（DeepSeek API 调用失败时的降级标记）
       if (!draft || draft.length <= 6) {
@@ -77,7 +84,7 @@ export class M5Orchestrator {
       try {
         console.log('[M5] ⛑️ 启动 MockLLMProvider 降级');
         const mockLlm = new MockLLMProvider();
-        const mockResult = await mockLlm.generate({ strategy, cognition, conversationHistory, knowledgeBase: combinedKnowledge, userMessage });
+        const mockResult = await mockLlm.generate({ strategy, cognition, conversationHistory, knowledgeBase: combinedKnowledge, userMessage, selfSnapshot });
         draft = mockResult.text;
         usedMockFallback = true;
       } catch (err2) {

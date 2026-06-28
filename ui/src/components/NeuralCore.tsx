@@ -5,17 +5,29 @@
  * - NeuralCore（外层）：Canvas 配置
  * - NeuralScene（内层）：所有 R3F hooks 与 3D 逻辑
  */
-import React, { useRef, useMemo, useEffect } from 'react';
+import { useRef, useMemo, useEffect } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import * as THREE from 'three';
+import {
+  AdditiveBlending,
+  BufferAttribute,
+  Color,
+  LineSegments,
+  Points,
+  Vector3,
+} from 'three';
 import { useNeuralStore } from '../store/neuralStore';
 import { useChatStore } from '../store/chatStore';
 import { GROUP_COLORS } from '../types/neural';
+import type { ChatM3Dimension } from '../types/chat';
+import {
+  detectNeuralRuntimeProfile,
+  type NeuralRuntimeProfile,
+} from '../utils/neuralRuntimeProfile';
 
 /* ============================================================
  *  Inner Scene
  * ============================================================ */
-function NeuralScene() {
+function NeuralScene({ runtimeProfile }: { runtimeProfile: NeuralRuntimeProfile }) {
   const neuralData = useNeuralStore((s) => s.neuralData);
   const setFps = useNeuralStore((s) => s.setFps);
   const mousePosition = useNeuralStore((s) => s.mousePosition);
@@ -23,21 +35,19 @@ function NeuralScene() {
   const interactionRadius = useNeuralStore((s) => s.interactionRadius);
 
   // 🔥 Read emotional intensity from chat
-  const m3Data = useChatStore((s) => (s as any).m3Data || null);
-  const pleasure = m3Data?.quadrant1?.find((d: any) => d.key === 'pleasure')?.value || 0;
-  const arousal = m3Data?.quadrant1?.find((d: any) => d.key === 'arousal')?.value || 0;
-  const intimacy = m3Data?.quadrant3?.find((d: any) => d.key === 'intimacy')?.value || 0;
-  const ecstasy = m3Data?.quadrant4?.find((d: any) => d.key === 'ecstasy')?.value || 0;
+  const m3Data = useChatStore((s) => s.m3Data);
+  const pleasure = m3Data?.quadrant1?.find((dimension: ChatM3Dimension) => dimension.key === 'pleasure')?.value || 0;
+  const arousal = m3Data?.quadrant1?.find((dimension: ChatM3Dimension) => dimension.key === 'arousal')?.value || 0;
+  const intimacy = m3Data?.quadrant3?.find((dimension: ChatM3Dimension) => dimension.key === 'intimacy')?.value || 0;
+  const ecstasy = m3Data?.quadrant4?.find((dimension: ChatM3Dimension) => dimension.key === 'ecstasy')?.value || 0;
   const exciteLevel = Math.min(1, Math.abs(pleasure) * 0.6 + arousal * 0.5 + intimacy * 0.5 + ecstasy * 0.6);
   const warmth = Math.min(1, (Math.max(0, pleasure) + intimacy + ecstasy) / 1.5);
-  const warmMix = new THREE.Color(1, 0.4 + warmth * 0.3, 0.15 + (1 - warmth) * 0.15);
+  const warmMix = new Color(1, 0.4 + warmth * 0.3, 0.15 + (1 - warmth) * 0.15);
 
   const { viewport } = useThree();
 
   // ---- 粒子状态 ----
   const nodes = useMemo(() => neuralData?.nodes ?? [], [neuralData]);
-  const connections = useMemo(() => neuralData?.connections ?? [], [neuralData]);
-
   // 每个粒子的运行时状态（位置、速度、相位等）
   const particleData = useRef<{
     positions: Float32Array;
@@ -49,25 +59,20 @@ function NeuralScene() {
   } | null>(null);
 
   // ---- BufferGeometry refs ----
-  const particlesRef = useRef<THREE.Points>(null);
-  const linesRef = useRef<THREE.LineSegments>(null);
+  const particlesRef = useRef<Points>(null);
+  const linesRef = useRef<LineSegments>(null);
 
   // 连接线端点索引
   const lineIndices = useMemo(() => {
     const idx: number[] = [];
-    if (!neuralData) return new Uint16Array();
+    if (!neuralData || !runtimeProfile.renderConnections) return new Uint16Array();
     for (const conn of neuralData.connections) {
       idx.push(conn.source, conn.target);
     }
     return new Uint16Array(idx);
-  }, [neuralData]);
+  }, [neuralData, runtimeProfile.renderConnections]);
 
   // 连接强度数组
-  const lineStrengths = useMemo(() => {
-    if (!neuralData) return new Float32Array();
-    return new Float32Array(neuralData.connections.map((c) => c.strength));
-  }, [neuralData]);
-
   // ---- 初始化粒子数据 ----
   useEffect(() => {
     if (nodes.length === 0) return;
@@ -101,25 +106,31 @@ function NeuralScene() {
     // 更新 Points 几何
     if (particlesRef.current) {
       const geom = particlesRef.current.geometry;
-      geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-      geom.setAttribute('size', new THREE.BufferAttribute(new Float32Array(count).fill(1), 1));
-      geom.setAttribute('color', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
+      geom.setAttribute('position', new BufferAttribute(positions, 3));
+      geom.setAttribute('size', new BufferAttribute(new Float32Array(count).fill(1), 1));
+      geom.setAttribute('color', new BufferAttribute(new Float32Array(count * 3), 3));
     }
   }, [nodes]);
 
   // ---- 每帧更新 ----
   const frameCount = useRef(0);
   const lastFpsTime = useRef(0);
+  const updateStrideCounter = useRef(0);
 
-  useFrame(({ clock, mouse }) => {
+  useFrame(({ clock }) => {
     const pd = particleData.current;
     const points = particlesRef.current;
     const lines = linesRef.current;
     if (!pd || !points || !lines) return;
 
+    updateStrideCounter.current = (updateStrideCounter.current + 1) % runtimeProfile.frameStride;
+    if (updateStrideCounter.current !== 0) {
+      return;
+    }
+
     const count = pd.positions.length / 3;
     const t = clock.getElapsedTime();
-    const mouse3D = new THREE.Vector3(
+    const mouse3D = new Vector3(
       (mousePosition.x / window.innerWidth) * 2 - 1,
       -(mousePosition.y / window.innerHeight) * 2 + 1,
       0,
@@ -128,13 +139,13 @@ function NeuralScene() {
     mouse3D.x *= viewport.width / 2;
     mouse3D.y *= viewport.height / 2;
 
-    const posAttr = points.geometry.attributes.position as THREE.BufferAttribute;
+    const posAttr = points.geometry.attributes.position as BufferAttribute;
     const posArray = posAttr.array as Float32Array;
-    const colorAttr = points.geometry.attributes.color as THREE.BufferAttribute;
+    const colorAttr = points.geometry.attributes.color as BufferAttribute;
     const colorArray = colorAttr.array as Float32Array;
 
     // 获取连接线的 position attribute
-    const linePosAttr = lines.geometry.attributes.position as THREE.BufferAttribute;
+    const linePosAttr = lines.geometry.attributes.position as BufferAttribute;
     const linePosArray = linePosAttr.array as Float32Array;
 
     for (let i = 0; i < count; i++) {
@@ -179,10 +190,10 @@ function NeuralScene() {
 
       // --- 粒子颜色：随能量和呼吸变化 ---
       const group = pd.groups[i];
-      const hexColor = new THREE.Color(GROUP_COLORS[group] || '#00ffff');
+      const hexColor = new Color(GROUP_COLORS[group] || '#00ffff');
       const brightness = 0.5 + 0.5 * (0.5 + 0.5 * Math.sin(t * (0.15 + exciteLevel * 0.5) + phase));
       if (warmth > 0.1) {
-        const warm = new THREE.Color(warmMix).lerp(hexColor, 1 - warmth);
+        const warm = new Color(warmMix).lerp(hexColor, 1 - warmth);
         colorArray[i3] = warm.r * brightness;
         colorArray[i3 + 1] = warm.g * brightness;
         colorArray[i3 + 2] = warm.b * brightness;
@@ -238,31 +249,25 @@ function NeuralScene() {
         <bufferGeometry>
           <bufferAttribute
             attach="attributes-position"
-            count={nodes.length}
-            array={new Float32Array(nodes.length * 3)}
-            itemSize={3}
+            args={[new Float32Array(nodes.length * 3), 3]}
           />
           <bufferAttribute
             attach="attributes-size"
-            count={nodes.length}
-            array={new Float32Array(nodes.length).fill(1)}
-            itemSize={1}
+            args={[new Float32Array(nodes.length).fill(1), 1]}
           />
           <bufferAttribute
             attach="attributes-color"
-            count={nodes.length}
-            array={new Float32Array(nodes.length * 3)}
-            itemSize={3}
+            args={[new Float32Array(nodes.length * 3), 3]}
           />
         </bufferGeometry>
         <pointsMaterial
-          size={0.25}
+          size={runtimeProfile.pointSize}
           vertexColors
           transparent
           opacity={0.9}
           sizeAttenuation
           depthWrite={false}
-          blending={THREE.AdditiveBlending}
+          blending={AdditiveBlending}
         />
       </points>
 
@@ -271,17 +276,15 @@ function NeuralScene() {
         <bufferGeometry>
           <bufferAttribute
             attach="attributes-position"
-            count={lineIndices.length}
-            array={new Float32Array(lineIndices.length * 3)}
-            itemSize={3}
+            args={[new Float32Array(lineIndices.length * 3), 3]}
           />
         </bufferGeometry>
         <lineBasicMaterial
-          color={new THREE.Color(0, 0.5 + warmth * 0.5, 0.8 - warmth * 0.5)}
+          color={new Color(0, 0.5 + warmth * 0.5, 0.8 - warmth * 0.5)}
           transparent
-          opacity={0.1 + exciteLevel * 0.2}
+          opacity={(0.1 + exciteLevel * 0.2) * runtimeProfile.lineOpacityScale}
           depthWrite={false}
-          blending={THREE.AdditiveBlending}
+          blending={AdditiveBlending}
         />
       </lineSegments>
     </group>
@@ -292,14 +295,35 @@ function NeuralScene() {
  *  Exported Canvas Wrapper
  * ============================================================ */
 export default function NeuralCore() {
+  const backgroundMode = useNeuralStore((s) => s.backgroundMode);
+  const runtimeProfile = useMemo(() => {
+    const profile = detectNeuralRuntimeProfile();
+    if (backgroundMode !== 'interactive') {
+      return profile;
+    }
+
+    return {
+      ...profile,
+      tier: profile.tier === 'low' ? 'medium' : profile.tier,
+      nodeCount: Math.max(profile.nodeCount, 180),
+      maxConnectionsPerNode: Math.max(profile.maxConnectionsPerNode, 5),
+      renderConnections: true,
+      frameStride: Math.min(profile.frameStride, 2),
+      pointSize: Math.max(profile.pointSize, 0.34),
+      lineOpacityScale: Math.max(profile.lineOpacityScale, 0.75),
+      antialias: profile.antialias || profile.tier !== 'low',
+      powerPreference: profile.tier === 'low' ? 'default' : profile.powerPreference,
+    };
+  }, [backgroundMode]);
+
   return (
     <Canvas
-      camera={{ position: [0, 2, 18], fov: 50 }}
-      dpr={[1, 2]} // 自适应 DPR 保性能
+      camera={{ position: [0, 1.5, 15], fov: 54 }}
+      dpr={runtimeProfile.dpr}
       gl={{
-        antialias: true,
+        antialias: runtimeProfile.antialias,
         alpha: false,
-        powerPreference: 'high-performance',
+        powerPreference: runtimeProfile.powerPreference,
         stencil: false,
         depth: true,
       }}
@@ -309,9 +333,9 @@ export default function NeuralCore() {
       <color attach="background" args={['#050505']} />
 
       {/* 微弱的环境光增强立体感 */}
-      <ambientLight intensity={0.2} />
+      <ambientLight intensity={0.35} />
 
-      <NeuralScene />
+      <NeuralScene runtimeProfile={runtimeProfile} />
     </Canvas>
   );
 }

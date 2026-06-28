@@ -1,0 +1,81 @@
+{
+  "rules": [
+    {
+      "id": "family-conflict-1",
+      "domain": "family",
+      "subcategory": "conflict",
+      "priority": 1,
+      "keywords": ["催婚", "催我结婚", "结婚", "吵架", "家里又在吵", "烦死了", "我妈又催"]
+    },
+    {
+      "id": "work-stress-1",
+      "domain": "work",
+      "subcategory": "stress",
+      "priority": 1,
+      "keywords": ["加班", "压力", "好累", "太累", "老板", "996"]
+    },
+    {
+      "id": "work-achievement-1",
+      "domain": "work",
+      "subcategory": "achievement",
+      "priority": 1,
+      "keywords": ["通过面试", "拿到了offer", "offer", "升职", "加薪", "成功入职"]
+    },
+    {
+      "id": "family-care-1",
+      "domain": "family",
+      "subcategory": "care",
+      "priority": 2,
+      "keywords": ["想家", "想妈妈", "看看妈妈", "回家", "想回去看看妈妈"]
+    },
+    {
+      "id": "emotion-positive-1",
+      "domain": "emotion",
+      "subcategory": "positive",
+      "priority": 2,
+      "keywords": ["开心", "幸福", "快乐", "太好了", "兴奋"]
+    },
+    {
+      "id": "emotion-negative-1",
+      "domain": "emotion",
+      "subcategory": "negative",
+      "priority": 2,
+      "keywords": ["难过", "伤心", "孤独", "痛苦", "崩溃", "烦"]
+    },
+    {
+      "id": "emotion-negative-2",
+      "domain": "emotion",
+      "subcategory": "negative",
+      "priority": 2,
+      "keywords": ["愤怒", "生气", "害怕", "焦虑", "不安"]
+    },
+    {
+      "id": "emotion-negative-3",
+      "domain": "emotion",
+      "subcategory": "negative",
+      "priority": 2,
+      "keywords": ["去死", "滚", "混蛋", "杀了你"]
+    },
+    {
+      "id": "emotion-neutral-1",
+      "domain": "emotion",
+      "subcategory": "neutral",
+      "priority": 4,
+      "keywords": ["还好", "一般", "普通", "平静"]
+    },
+    {
+      "id": "family-general-1",
+      "domain": "family",
+      "subcategory": "general",
+      "priority": 4,
+      "keywords": ["家人", "家里", "家庭", "聚会", "妈妈", "父母"]
+    },
+    {
+      "id": "work-general-1",
+      "domain": "work",
+      "subcategory": "general",
+      "priority": 4,
+      "keywords": ["工作", "公司", "开会", "会议", "项目", "同事"]
+    }
+  ]
+}

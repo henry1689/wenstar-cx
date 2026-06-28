@@ -2,6 +2,7 @@
 // Ref: M5-design-v1.md §2-§4
 
 import type { M3Action, M3Context } from '../../m3/types/perception.js';
+import type { SelfSnapshot } from '../../core/types.js';
 
 export interface CognitionObject {
   current: {
@@ -72,6 +73,8 @@ export interface LLMProvider {
     currentTime?: string;
     /** 用户本轮原始输入（未经过 M1-M4 管线处理，用于精确关键词匹配） */
     userMessage?: string;
+    /** TXJ-WEN-007: 统一自我快照（向后兼容，可选） */
+    selfSnapshot?: SelfSnapshot;
   }): Promise<{ text: string; usage?: { prompt: number; completion: number } }>;
 
   /** 切换角色 (可选实现) */

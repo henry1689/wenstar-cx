@@ -1,11 +1,15 @@
 {
-  "name": "ui",
+  "name": "wenstar-cx-ui",
   "private": true,
   "version": "0.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:lightweight": "tsc -b && vite build --mode lightweight",
+    "build:interactive": "tsc -b && vite build --mode interactive",
+    "deploy:lightweight": "npm run build:lightweight && node scripts/publish-variant.mjs lightweight",
+    "deploy:interactive": "npm run build:interactive && node scripts/publish-variant.mjs interactive",
     "lint": "eslint .",
     "preview": "vite preview"
   },

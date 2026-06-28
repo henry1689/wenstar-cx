@@ -10,6 +10,10 @@ import type { ConversationTurn } from '../../m5/types/index.js';
 import type { BionicSearchResult } from '../../adapter/bionic-adapter.js';
 import { bionic } from '../../adapter/bionic-adapter.js';
 
+type FilterableBionicSearchResult = BionicSearchResult & {
+  emotion_label?: string;
+};
+
 // P0-2: VAD 服务可用性标志 + 本地缓存池
 let _vadAvailable = true;
 const VAD_CACHE_SIZE = 200;
@@ -34,6 +38,7 @@ export function getVadCachedTone(): string {
 /** VAD 是否可用 */
 export function isVadAvailable(): boolean { return _vadAvailable; }
 export function setVadUnavailable(): void { _vadAvailable = false; }
+export function resetVadAvailability(): void { _vadAvailable = true; }
 
 /**
  * 仿生智脑降级检索（抽离为独立函数，仅在话题切换时调用）
@@ -49,12 +54,12 @@ export async function fetchBionicMemories(
 ): Promise<BionicSearchResult[]> {
   if (!isTopicShift || hasContinuationMarkers) return [];
   try {
-    const bionicMemories = await bionic.search(message);
+    const bionicMemories = await bionic.search(message) as FilterableBionicSearchResult[];
     if (bionicMemories.length === 0) return [];
 
     let filteredMemories = bionicMemories;
     if (perception && perception.pleasure < -0.3) {
-      filteredMemories = bionicMemories.filter((m: any) => {
+      filteredMemories = bionicMemories.filter((m) => {
         const label = (m.emotion_label || '').toLowerCase();
         return !['angry', 'harsh', 'data', 'analytical'].some(w => label.includes(w));
       });

@@ -49,6 +49,107 @@ html, body, #root {
   inset: 0;
   z-index: 1;
   pointer-events: auto;
+  overflow: hidden;
+}
+
+.canvas-layer-fallback {
+  background:
+    radial-gradient(circle at 18% 22%, rgba(0, 214, 201, 0.12), transparent 26%),
+    radial-gradient(circle at 78% 18%, rgba(245, 215, 110, 0.08), transparent 22%),
+    radial-gradient(circle at 70% 78%, rgba(82, 152, 255, 0.12), transparent 28%),
+    linear-gradient(180deg, rgba(4, 7, 11, 0.98) 0%, rgba(5, 5, 7, 0.99) 100%);
+}
+
+.fallback-orbit,
+.fallback-grid,
+.fallback-glow {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.fallback-orbit {
+  border-radius: 50%;
+  filter: blur(1px);
+  opacity: 0.5;
+}
+
+.fallback-orbit-a {
+  inset: 12% 18%;
+  border: 1px solid rgba(0, 255, 255, 0.08);
+  transform: rotate(12deg);
+  animation: orbit-drift-a 20s linear infinite;
+}
+
+.fallback-orbit-b {
+  inset: 22% 30%;
+  border: 1px solid rgba(255, 174, 92, 0.08);
+  transform: rotate(-18deg);
+  animation: orbit-drift-b 24s linear infinite;
+}
+
+.fallback-grid {
+  inset: -10%;
+  opacity: 0.25;
+  background-image:
+    linear-gradient(rgba(130, 180, 210, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(130, 180, 210, 0.04) 1px, transparent 1px);
+  background-size: 120px 120px;
+  mask-image: radial-gradient(circle at center, rgba(0, 0, 0, 0.95), transparent 88%);
+  animation: grid-drift 18s ease-in-out infinite alternate;
+}
+
+.fallback-glow {
+  filter: blur(60px);
+  opacity: 0.22;
+}
+
+.fallback-glow-left {
+  inset: 10% auto auto 4%;
+  width: 28vw;
+  height: 28vw;
+  background: rgba(0, 209, 186, 0.4);
+  animation: glow-pulse 10s ease-in-out infinite;
+}
+
+.fallback-glow-right {
+  inset: auto 6% 8% auto;
+  width: 24vw;
+  height: 24vw;
+  background: rgba(92, 144, 255, 0.34);
+  animation: glow-pulse 13s ease-in-out infinite reverse;
+}
+
+@keyframes orbit-drift-a {
+  0% { transform: rotate(12deg) scale(1); opacity: 0.32; }
+  50% { transform: rotate(17deg) scale(1.04); opacity: 0.52; }
+  100% { transform: rotate(12deg) scale(1); opacity: 0.32; }
+}
+
+@keyframes orbit-drift-b {
+  0% { transform: rotate(-18deg) scale(1); opacity: 0.24; }
+  50% { transform: rotate(-11deg) scale(1.05); opacity: 0.44; }
+  100% { transform: rotate(-18deg) scale(1); opacity: 0.24; }
+}
+
+@keyframes grid-drift {
+  0% { transform: translate3d(0, 0, 0) scale(1); }
+  100% { transform: translate3d(-18px, 12px, 0) scale(1.03); }
+}
+
+@keyframes glow-pulse {
+  0%, 100% { transform: scale(0.92); opacity: 0.16; }
+  50% { transform: scale(1.08); opacity: 0.28; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fallback-orbit-a,
+  .fallback-orbit-b,
+  .fallback-grid,
+  .fallback-glow-left,
+  .fallback-glow-right {
+    animation: none;
+  }
 }
 
 /* ============================================================
@@ -367,6 +468,27 @@ html, body, #root {
   gap: 6px;
   padding-right: 4px;
   position: relative;
+}
+
+.thought-list::before,
+.thought-list::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 18px;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.thought-list::before {
+  top: 0;
+  background: linear-gradient(180deg, rgba(8, 10, 14, 0.95), transparent);
+}
+
+.thought-list::after {
+  bottom: 0;
+  background: linear-gradient(0deg, rgba(8, 10, 14, 0.95), transparent);
 }
 
 /* 无缝循环滚动轨道 */
@@ -692,6 +814,85 @@ html, body, #root {
   justify-content: space-between;
   font-size: 9px;
   font-variant-numeric: tabular-nums;
+}
+
+/* 自我模型治理 · 容器 */
+.self-model-governance {
+  background: rgba(0, 0, 0, 0.42);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.04);
+  border-radius: 8px;
+  padding: 6px 10px 8px;
+}
+
+.governance-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+.governance-badge {
+  font-size: 8px;
+  letter-spacing: 0.8px;
+  border-radius: 999px;
+  padding: 2px 6px;
+  border: 1px solid transparent;
+}
+
+.governance-badge.stable {
+  color: rgba(0, 255, 136, 0.72);
+  background: rgba(0, 255, 136, 0.08);
+  border-color: rgba(0, 255, 136, 0.14);
+}
+
+.governance-badge.attention {
+  color: rgba(255, 159, 67, 0.86);
+  background: rgba(255, 159, 67, 0.08);
+  border-color: rgba(255, 159, 67, 0.16);
+}
+
+.governance-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.governance-cell {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-width: 0;
+  padding: 5px 7px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.02);
+  border: 1px solid rgba(255, 255, 255, 0.03);
+}
+
+.governance-label {
+  font-size: 9px;
+  color: #666;
+  letter-spacing: 0.8px;
+}
+
+.governance-value {
+  font-size: 11px;
+  font-weight: 700;
+  color: #d9e7e3;
+  font-variant-numeric: tabular-nums;
+}
+
+.governance-value.warning {
+  color: #ff9f43;
+  text-shadow: 0 0 8px rgba(255, 159, 67, 0.25);
+}
+
+.governance-meta {
+  margin-top: 6px;
+  font-size: 8px;
+  color: #5f6b68;
+  letter-spacing: 0.4px;
 }
 
 /* 指标行 */
@@ -1468,7 +1669,22 @@ html, body, #root {
     grid-template-columns: 1fr;
   }
   .console-left {
+    display: flex;
+    position: fixed;
+    inset: auto auto 0 0;
+    width: 0;
+    height: 0;
+    border: none;
+    background: transparent;
+    overflow: visible;
+    pointer-events: none;
+  }
+  .console-logo,
+  .console-main {
     display: none;
+  }
+  .settings-toggle {
+    pointer-events: auto;
   }
   .zone-right {
     grid-column: 1;

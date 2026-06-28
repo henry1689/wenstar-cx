@@ -5,6 +5,8 @@
  * M1-M5 来自聊天 API 响应，M6-M8 来自定时轮询。
  */
 import { create } from 'zustand';
+import type { ChatM1Data, ChatM3Data, ChatM4Data, ChatM5Data } from '../types/chat';
+import type { BackendHealthResponse, M6ModuleData, M7ModuleData, M8ModuleData } from '../types/backend';
 
 export interface ThoughtEntry {
   id: string;
@@ -17,14 +19,14 @@ export interface ThoughtEntry {
 }
 
 export interface ModulesData {
-  m1?: any;
-  m3?: any;
-  m4?: any;
-  m5?: any;
-  m6?: any;
-  m7?: any;
-  m8?: any;
-  status?: any;
+  m1?: ChatM1Data;
+  m3?: ChatM3Data;
+  m4?: ChatM4Data;
+  m5?: ChatM5Data;
+  m6?: M6ModuleData;
+  m7?: M7ModuleData;
+  m8?: M8ModuleData;
+  status?: BackendHealthResponse;
 }
 
 interface ThoughtStore {
@@ -33,7 +35,7 @@ interface ThoughtStore {
   latestModules: ModulesData;
 
   pushThought: (entry: Omit<ThoughtEntry, 'id' | 'timestamp'>) => void;
-  setModuleData: (module: keyof ModulesData, data: any) => void;
+  setModuleData: <TModule extends keyof ModulesData>(module: TModule, data: ModulesData[TModule]) => void;
   clear: () => void;
 }
 

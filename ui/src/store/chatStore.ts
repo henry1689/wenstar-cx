@@ -2,6 +2,7 @@
  * ChatStore — 玉瑶聊天状态管理
  */
 import { create } from 'zustand';
+import type { ChatCandidates, ChatM3Data } from '../types/chat';
 
 export interface ChatMessage {
   id: string;
@@ -9,7 +10,7 @@ export interface ChatMessage {
   content: string;
   timestamp: number;
   /** 候选回复（语气/深度变体，供用户选择偏好） */
-  candidates?: { a: { text: string; label: string }; b: { text: string; label: string } } | null;
+  candidates?: ChatCandidates | null;
   /** 30秒内撤回标记 */
   recalled?: boolean;
 }
@@ -23,7 +24,7 @@ interface ChatStore {
   /** 情绪传染触发时闪烁 */
   emotionalFlash: boolean;
   triggeredMemoryId: string | null;
-  m3Data: any | null;
+  m3Data: ChatM3Data | null;
   /** SSE 流式输出缓冲 */
   streamBuffer: string;
   streamMessageId: string | null;
@@ -34,8 +35,8 @@ interface ChatStore {
   setTyping: (typing: boolean) => void;
   setError: (error: string | null) => void;
   setTurnCount: (count: number) => void;
-  setM3Data: (data: any) => void;
-  setLastMessageCandidates: (candidates: any) => void;
+  setM3Data: (data: ChatM3Data | null) => void;
+  setLastMessageCandidates: (candidates: ChatCandidates | null) => void;
   clearMessages: () => void;
   recallMessage: (id: string) => void;
   triggerFlash: (memoryId?: string) => void;

@@ -1,7 +1,7 @@
 {
-  "name": "hermes-emotion-system",
+  "name": "wenstar-cx",
   "version": "0.1.0",
-  "description": "情感伴侣类脑认知系统 - M1 DNA编码器模块",
+  "description": "wenstar-cx - 情感伴侣类脑认知系统",
   "type": "module",
   "scripts": {
     "build": "tsc",
@@ -11,7 +11,11 @@
     "sandbox": "npx tsx src/cli/sandbox.ts",
     "stress-test": "npx tsx test/run-all-stress.ts",
     "webui": "node start.cjs",
-    "health": "npx tsx src/cli/health-check.ts"
+    "health": "npx tsx src/cli/health-check.ts",
+    "ui:build:lightweight": "npm --prefix ui run build:lightweight",
+    "ui:build:interactive": "npm --prefix ui run build:interactive",
+    "ui:deploy:lightweight": "npm --prefix ui run deploy:lightweight",
+    "ui:deploy:interactive": "npm --prefix ui run deploy:interactive"
   },
   "devDependencies": {
     "@types/busboy": "^1.5.4",

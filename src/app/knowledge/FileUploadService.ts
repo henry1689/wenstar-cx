@@ -13,10 +13,7 @@
  *
  * 所有解析结果统一返回 { title, content, source_type, source_name, file_size }
  */
-import mammoth from 'mammoth';
-import pdfParse from 'pdf-parse';
 import * as XLSX from 'xlsx';
-import { createWorker } from 'tesseract.js';
 import { writeFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -36,6 +33,23 @@ export interface ParsedFile {
   source_type: string;
   source_name: string;
   file_size: number;
+}
+
+type PdfParseResult = { text?: string };
+type PdfParseFn = (buffer: Buffer) => Promise<PdfParseResult>;
+
+async function loadPdfParse(): Promise<PdfParseFn> {
+  const mod = await import('pdf-parse/lib/pdf-parse.js');
+  return (mod.default ?? mod) as PdfParseFn;
+}
+
+async function loadMammoth() {
+  return import('mammoth');
+}
+
+async function loadCreateWorker() {
+  const mod = await import('tesseract.js');
+  return mod.createWorker;
 }
 
 /**
@@ -107,6 +121,7 @@ export async function parseFile(
 /** PDF 文本提取 */
 async function parsePdf(buffer: Buffer): Promise<string> {
   try {
+    const pdfParse = await loadPdfParse();
     const data = await pdfParse(buffer);
     return data.text || '';
   } catch (err) {
@@ -118,6 +133,7 @@ async function parsePdf(buffer: Buffer): Promise<string> {
 /** DOCX 文本提取 */
 async function parseDocx(buffer: Buffer): Promise<string> {
   try {
+    const mammoth = await loadMammoth();
     const result = await mammoth.extractRawText({ buffer });
     return result.value || '';
   } catch (err) {
@@ -170,6 +186,7 @@ async function parseImage(buffer: Buffer, fileName: string): Promise<string> {
 
   try {
     // 先用 Tesseract.js 做 OCR
+    const createWorker = await loadCreateWorker();
     const worker = await createWorker('chi_sim+eng');
     const { data } = await worker.recognize(buffer);
     await worker.terminate();

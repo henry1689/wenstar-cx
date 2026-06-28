@@ -7,6 +7,8 @@
  * 3. 外部调用 pushChatModules() 注入 M1-M5 数据
  */
 import { useThoughtStore, type ThoughtEntry, MODULE_META } from '../store/thoughtStore';
+import type { ChatM3Dimension, ChatResponse } from '../types/chat';
+import type { InductionsApiResponse, ModulesApiResponse, RelationsApiResponse } from '../types/backend';
 
 const API_BASE = '/api';
 
@@ -17,9 +19,7 @@ const API_BASE = '/api';
 /**
  * 从聊天响应提取 M1-M5 并推入思维流
  */
-export function pushChatModules(data: {
-  m1: any; m3: any; m4: any; m5: any;
-}): void {
+export function pushChatModules(data: Pick<ChatResponse, 'm1' | 'm3' | 'm4' | 'm5'>): void {
   const store = useThoughtStore.getState();
   store.setModuleData('m1', data.m1);
   store.setModuleData('m3', data.m3);
@@ -31,9 +31,10 @@ export function pushChatModules(data: {
   // M1: DNA 编码
   if (data.m1?.branch_id) {
     const m1 = data.m1;
-    const entities = (m1.entities ?? []).map((e: any) => e.name).join(', ');
+    const entities = (m1.entities ?? []).map((entity) => entity.name).join(', ');
     entries.push({
       module: 'M1', ...MODULE_META.M1,
+      moduleName: MODULE_META.M1.name,
       label: `分支 ${m1.branch_id.slice(0, 8)}…`,
       text: `路径 ${m1.locus_path} · 区域 ${m1.leaf_zone}${entities ? ` · 实体 ${entities}` : ''}`,
       energy: 0.9,
@@ -49,10 +50,11 @@ export function pushChatModules(data: {
       ...(m3.quadrant3 ?? []).slice(0, 1),
       ...(m3.quadrant4 ?? []).slice(0, 1),
     ];
-    const dimStr = topDims.map((d: any) => `${d.label}=${d.value.toFixed(2)}`).join(' · ');
+    const dimStr = topDims.map((dimension: ChatM3Dimension) => `${dimension.label}=${dimension.value.toFixed(2)}`).join(' · ');
     const ca = m3.calcium;
     entries.push({
       module: 'M3', ...MODULE_META.M3,
+      moduleName: MODULE_META.M3.name,
       label: `钙化 ${ca.label} (${ca.score.toFixed(2)})`,
       text: `${dimStr} · 动作: ${(m3.actions ?? []).join(', ')}`,
       energy: Math.min(ca.score, 1),
@@ -62,9 +64,10 @@ export function pushChatModules(data: {
   // M4: 记忆检索
   if (data.m4?.timeline) {
     const m4 = data.m4;
-    const recent = m4.timeline.slice(-2).map((t: any) => t.summary).join(' → ');
+    const recent = m4.timeline.slice(-2).map((timelineEntry) => timelineEntry.summary).join(' → ');
     entries.push({
       module: 'M4', ...MODULE_META.M4,
+      moduleName: MODULE_META.M4.name,
       label: `检索 ${m4.total} 条记录`,
       text: recent || `家族关联 ${m4.family} 个`,
       energy: Math.min((m4.total ?? 0) / 20, 1),
@@ -76,6 +79,7 @@ export function pushChatModules(data: {
     const m5 = data.m5;
     entries.push({
       module: 'M5', ...MODULE_META.M5,
+      moduleName: MODULE_META.M5.name,
       label: m5.description || m5.strategy_id,
       text: `语调 ${m5.tone} · 深度 ${m5.depth} · 最大长度 ${m5.max_length}`,
       energy: m5.depth === 'deep' ? 0.9 : m5.depth === 'medium' ? 0.6 : 0.3,
@@ -93,7 +97,7 @@ let pollTimer: ReturnType<typeof setTimeout> | null = null;
 
 function fmtTraits(traits: Record<string, number>): string {
   return Object.entries(traits ?? {})
-    .map(([k, v]) => `${k}=${(v as number).toFixed(1)}`)
+    .map(([k, v]) => `${k}=${v.toFixed(1)}`)
     .join(' · ');
 }
 
@@ -104,17 +108,21 @@ async function pollModules(): Promise<void> {
   try {
     const res = await fetch(`${API_BASE}/modules`);
     if (!res.ok) return;
-    const data = await res.json();
+    const data: ModulesApiResponse = await res.json();
     const store = useThoughtStore.getState();
 
     // M6: 自我模型
     if (data.m6?.traits) {
       store.setModuleData('m6', data.m6);
+      const quarantineHint = data.m6.quarantined_preferences?.length
+        ? ` · 隔离 ${data.m6.quarantined_preferences.length} 条`
+        : '';
       store.pushThought({
         module: 'M6', ...MODULE_META.M6,
+        moduleName: MODULE_META.M6.name,
         label: '特质快照',
         text: fmtTraits(data.m6.traits) + (data.m6.narrative_layers?.length
-          ? ` · 叙事层 ${data.m6.narrative_layers.length} 层` : ''),
+          ? ` · 叙事层 ${data.m6.narrative_layers.length} 层` : '') + quarantineHint,
         energy: 0.5,
       });
     }
@@ -125,6 +133,7 @@ async function pollModules(): Promise<void> {
       if (data.m7.total_pending > 0 || data.m7.pending_dreams?.length > 0) {
         store.pushThought({
           module: 'M7', ...MODULE_META.M7,
+          moduleName: MODULE_META.M7.name,
           label: `待处理 ${data.m7.total_pending ?? data.m7.pending_dreams.length} 个`,
           text: `交互日志 ${data.m7.total_logs ?? 0} 条`,
           energy: Math.min((data.m7.total_pending ?? 0) / 5, 1),
@@ -140,6 +149,7 @@ async function pollModules(): Promise<void> {
         : '';
       store.pushThought({
         module: 'M8', ...MODULE_META.M8,
+        moduleName: MODULE_META.M8.name,
         label: `总 ${data.m8.total_entries} 条记录`,
         text: `疤痕 ${data.m8.total_scars} (愈合 ${data.m8.healed_scars})${scarsInfo}`,
         energy: data.m8.unhealed_scars > 0 ? 0.7 : 0.3,
@@ -163,17 +173,20 @@ async function pollInductions(): Promise<void> {
     // 获取归纳感悟
     const indRes = await fetch(`${API_BASE}/inductions`);
     if (indRes.ok) {
-      const indData = await indRes.json();
+      const indData: InductionsApiResponse = await indRes.json();
       const reflections = (indData.inductions ?? [])
-        .filter((i: any) => i.reflection)
+        .filter((induction) => induction.reflection)
         .slice(-1); // 只看最新一条
 
       for (const ind of reflections) {
+        const reflection = ind.reflection;
+        if (!reflection) continue;
         store.pushThought({
           module: 'IN',
           ...MODULE_META.IN,
+          moduleName: MODULE_META.IN.name,
           label: `💭 ${new Date(ind.created_at).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}`,
-          text: ind.reflection.substring(0, 120) + (ind.reflection.length > 120 ? '...' : ''),
+          text: reflection.substring(0, 120) + (reflection.length > 120 ? '...' : ''),
           energy: Math.min(ind.avg_calcium, 1),
         });
       }
@@ -182,13 +195,14 @@ async function pollInductions(): Promise<void> {
     // 获取关系图摘要
     const relRes = await fetch(`${API_BASE}/relations`);
     if (relRes.ok) {
-      const relData = await relRes.json();
+      const relData: RelationsApiResponse = await relRes.json();
       if (relData.count >= 5) {
         store.pushThought({
           module: 'RE',
           ...MODULE_META.RE,
+          moduleName: MODULE_META.RE.name,
           label: `${relData.count} 条关联`,
-          text: relData.relations.slice(-5).map((r: any) => `${r.entityA}→${r.entityB}`).join(' · '),
+          text: relData.relations.slice(-5).map((relation) => `${relation.entityA}→${relation.entityB}`).join(' · '),
           energy: Math.min(relData.count / 15, 1),
         });
       }

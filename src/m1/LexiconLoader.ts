@@ -17,6 +17,13 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 const PROJECT_ROOT = join(__dirname, '..', '..');
 const LEXICON_DIR = join(PROJECT_ROOT, 'data', 'lexicons');
+const REQUIRED_LEXICON_FILES = ['emotion_lexicon.json', 'l0_routing.json'] as const;
+
+export interface LexiconAssetStatus {
+  lexiconDir: string;
+  files: Array<{ name: string; exists: boolean }>;
+  missing: string[];
+}
 
 /** 缓存 */
 const cache = new Map<string, any>();
@@ -41,6 +48,28 @@ export function loadSet(filename: string, key: string): Set<string> {
     console.warn(`[LexiconLoader] Failed to load ${filename}[${key}]: ${err}`);
     return new Set();
   }
+}
+
+export function getLexiconAssetStatus(): LexiconAssetStatus {
+  const files = REQUIRED_LEXICON_FILES.map((name) => ({
+    name,
+    exists: existsSync(join(LEXICON_DIR, name)),
+  }));
+  return {
+    lexiconDir: LEXICON_DIR,
+    files,
+    missing: files.filter((f) => !f.exists).map((f) => f.name),
+  };
+}
+
+export function assertRequiredLexiconAssets(strict = false): LexiconAssetStatus {
+  const status = getLexiconAssetStatus();
+  if (strict && status.missing.length > 0) {
+    throw new Error(
+      `Required lexicon assets missing in ${status.lexiconDir}: ${status.missing.join(', ')}`,
+    );
+  }
+  return status;
 }
 
 /**
@@ -74,7 +103,11 @@ export function loadEmotionLexicon(): Record<string, Set<string>> {
     sexual_attraction: loadSet('emotion_lexicon.json', 'sexual_attraction'),
     sensory_craving: loadSet('emotion_lexicon.json', 'sensory_craving'),
     energy_merge: loadSet('emotion_lexicon.json', 'energy_merge'),
+    possessiveness: loadSet('emotion_lexicon.json', 'possessiveness'),
     ecstasy: loadSet('emotion_lexicon.json', 'ecstasy'),
+    safety: loadSet('emotion_lexicon.json', 'safety'),
+    insecurity: loadSet('emotion_lexicon.json', 'insecurity'),
+    suppressed_words: loadSet('emotion_lexicon.json', 'suppressed_words'),
   };
 
   cache.set(key, lex);

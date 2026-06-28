@@ -7,6 +7,7 @@ export interface KnowledgeItem {
   id: string;
   title: string;
   content: string;
+  classification?: string;
   source_type: string;
   source_name: string | null;
   file_size: number;

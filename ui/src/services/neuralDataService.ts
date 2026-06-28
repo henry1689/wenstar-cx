@@ -5,6 +5,10 @@
  */
 import type { NeuralData } from '../types/neural';
 import { useNeuralStore } from '../store/neuralStore';
+import {
+  detectNeuralRuntimeProfile,
+  type NeuralRuntimeProfile,
+} from '../utils/neuralRuntimeProfile';
 
 let tauriAvailable = true;
 
@@ -22,22 +26,51 @@ async function tryTauriInvoke<T>(command: string, args?: Record<string, unknown>
   }
 }
 
+function normalizeNeuralData(data: NeuralData, profile: NeuralRuntimeProfile): NeuralData {
+  const nodes = data.nodes.slice(0, profile.nodeCount);
+  const nodeDegrees = new Uint16Array(nodes.length);
+  const connections = profile.renderConnections
+    ? data.connections.filter((connection) => {
+        if (connection.source >= nodes.length || connection.target >= nodes.length) {
+          return false;
+        }
+        if (
+          nodeDegrees[connection.source] >= profile.maxConnectionsPerNode ||
+          nodeDegrees[connection.target] >= profile.maxConnectionsPerNode
+        ) {
+          return false;
+        }
+
+        nodeDegrees[connection.source]++;
+        nodeDegrees[connection.target]++;
+        return true;
+      })
+    : [];
+
+  return {
+    nodes,
+    connections,
+    timestamp: data.timestamp,
+  };
+}
+
 /** 刷新神经数据 */
-export async function refreshNeuralData(): Promise<void> {
+export async function refreshNeuralData(runtimeProfile?: NeuralRuntimeProfile): Promise<void> {
   const store = useNeuralStore.getState();
+  const profile = runtimeProfile ?? detectNeuralRuntimeProfile();
   store.setLoading(true);
 
   try {
     // 优先从 Rust 后端获取
-    const backendData = await tryTauriInvoke<NeuralData>('get_mock_neural_data', { count: 350 });
+    const backendData = await tryTauriInvoke<NeuralData>('get_mock_neural_data', { count: profile.nodeCount });
 
     if (backendData && backendData.nodes?.length) {
-      store.setNeuralData(backendData);
+      store.setNeuralData(normalizeNeuralData(backendData, profile));
       return;
     }
 
     // 回退：本地生成模拟数据
-    const mockData = store.generateMockData(350);
+    const mockData = store.generateMockData(profile.nodeCount, profile.maxConnectionsPerNode);
     store.setNeuralData(mockData);
   } catch (err) {
     store.setError(err instanceof Error ? err.message : 'Failed to load neural data');

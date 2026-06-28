@@ -4,9 +4,15 @@ cd /d "%~dp0"
 
 title 太虚境 · 启动器
 
+set "UI_MODE=%~1"
+if /I "%UI_MODE%"=="" set "UI_MODE=interactive"
+if /I not "%UI_MODE%"=="interactive" if /I not "%UI_MODE%"=="lightweight" set "UI_MODE=interactive"
+
 echo ==============================
 echo   太虚境 · 一键启动
 echo ==============================
+echo.
+echo 前端模式: %UI_MODE%
 echo.
 
 :: 先杀残留进程
@@ -23,7 +29,7 @@ timeout /t 10 /nobreak >nul
 :: 启动前端+守护
 echo [3/3] 启动前端 (端口 5174) + 守护...
 :restart_vite
-start "node vite" /min npx vite --host --port 5174
+start "node vite" /min npx vite --host --port 5174 --mode %UI_MODE%
 
 :watchdog
 timeout /t 10 /nobreak >nul
@@ -31,6 +37,6 @@ tasklist /FI "WINDOWTITLE eq node vite" 2>nul | find "node.exe" >nul
 if errorlevel 1 (
     echo [%date% %time%] Vite异常退出，正在重启... >> start-all.log
     echo [%date% %time%] Vite异常退出，正在重启...
-    start "node vite" /min npx vite --host --port 5174
+    start "node vite" /min npx vite --host --port 5174 --mode %UI_MODE%
 )
 goto watchdog

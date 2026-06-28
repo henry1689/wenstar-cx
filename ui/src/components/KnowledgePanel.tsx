@@ -98,7 +98,7 @@ export default function KnowledgePanel({ onClose }: { onClose: () => void }) {
           <div className="kb-header-actions">
             {view === 'list' && (
               <>
-                <button className="kb-btn" onClick={load} title="刷新列表">↻</button>
+                <button className="kb-btn" onClick={() => { void load(); }} title="刷新列表">↻</button>
                 <button className="kb-btn kb-btn-add" onClick={() => { setNewTitle(''); setNewContent(''); setNewClass(''); setView('add'); }}>＋ 新增</button>
               </>
             )}

@@ -5,6 +5,8 @@
  * lover 保留 FIVE_PROTOCOLS 和 buildLevelInstruction
  */
 import type { RoleType } from './RoleClassifier.js';
+import type { SelfSnapshot } from '../../core/types.js';
+import { renderSelfSnapshotPrompt } from '../../core/SelfModel.js';
 
 export interface RoleProfile {
   id: RoleType;
@@ -156,13 +158,22 @@ export function getProfile(role: RoleType): RoleProfile {
 /**
  * 构建完整的 System Prompt（含等级指令）
  */
-export function buildRoleSystemPrompt(role: RoleType, level: -2|-1|0|1|2, knowledge?: string): string {
+export function buildRoleSystemPrompt(
+  role: RoleType,
+  level: -2|-1|0|1|2,
+  knowledge?: string,
+  options?: { selfSnapshot?: SelfSnapshot },
+): string {
   const profile = PROFILES[role];
   let prompt = profile.systemPrompt;
 
   // lover 角色替换等级指令占位符
   if (role === 'lover') {
     prompt = prompt.replace('{level_instruction}', buildLevelInstruction(level));
+  }
+
+  if (options?.selfSnapshot) {
+    prompt += `\n\n${renderSelfSnapshotPrompt(options.selfSnapshot)}`;
   }
 
   // 追加知识库（优先使用，自然地融入回答）

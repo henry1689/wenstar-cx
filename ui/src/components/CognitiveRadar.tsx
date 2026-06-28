@@ -106,7 +106,6 @@ export default function CognitiveRadar({ perception }: Props) {
         {highDim && (() => {
           const dp = dataPoints.find(p => p.dim.key === highDim.dim.key);
           if (!dp) return null;
-          const dist = Math.hypot(dp.x - CX, dp.y - CY);
           // 只从顶点画到半径一半
           const midX = CX + (dp.x - CX) * 0.4;
           const midY = CY + (dp.y - CY) * 0.4;

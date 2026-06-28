@@ -119,7 +119,8 @@ export class FolderManager {
         }
       } else if (fileType === 'pdf') {
         try {
-          const pdfParse = await import('pdf-parse');
+          const pdfParseModule = await import('pdf-parse/lib/pdf-parse.js');
+          const pdfParse = (pdfParseModule.default ?? pdfParseModule) as (buffer: Buffer) => Promise<{ text?: string }>;
           const dataBuffer = fs.readFileSync(filePath);
           const data = await pdfParse(dataBuffer);
           text = data.text || '';

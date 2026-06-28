@@ -52,9 +52,12 @@ export class M6Orchestrator {
   getBoundaries(): Boundary[] { return this.manager.getBoundaries(); }
   getNarrativeLayers(): NarrativeLayer[] { return this.manager.getNarrativeLayers(); }
   getAnchors(): CoreIdentityAnchors { return this.manager.getAnchors(); }
+  getMutationAudit() { return this.manager.getMutationAudit(); }
+  getQuarantinedPreferences() { return this.manager.getQuarantinedPreferences(); }
   applyConfirmed(dimension: string, direction: 'increase' | 'decrease', delta: number): EvolutionDecision {
     return this.evolver.applyConfirmed(dimension, direction, delta);
   }
+  rollbackToLastSnapshot(): boolean { return this.manager.rollbackToLastSnapshot(); }
 
   /**
    * 对话后触发演化 — 完整流程

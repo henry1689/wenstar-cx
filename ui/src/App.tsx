@@ -1,32 +1,129 @@
 /**
- * App — 文曲星 · 全息交互终端
+ * App — 文曲星 CX · 全息交互终端
  *
  * 非对称布局：左侧灵魂控制台(25%) + 右侧沉浸交互区(75%)
  * 背景 #050505，邻近色切割：青碧(左侧) + 冰银(右侧) + 暖金(Logo)
  */
-import { useEffect } from 'react';
+import { Suspense, lazy, useEffect } from 'react';
 import { motion } from 'framer-motion';
-import NeuralCore from './components/NeuralCore';
+import { useState } from 'react';
 import StatusPanel from './components/StatusPanel';
 import ThoughtStream from './components/ThoughtStream';
 import ChatPanel from './components/ChatPanel';
 import SettingsDock from './components/SettingsDock';
-import KnowledgeBase from './components/KnowledgeBase';
 import { refreshNeuralData } from './services/neuralDataService';
 import { useNeuralStore } from './store/neuralStore';
 import { useChatStore } from './store/chatStore';
 import { fetchSomaticState } from './services/somaticService';
+import {
+  detectNeuralRuntimeProfile,
+  type NeuralRuntimeProfile,
+} from './utils/neuralRuntimeProfile';
 import './App.css';
+
+const ENABLE_NEURAL_3D_BUILD = import.meta.env.VITE_ENABLE_NEURAL_3D !== 'false';
+const DisabledNeuralCore = () => null;
+const NeuralCore = ENABLE_NEURAL_3D_BUILD
+  ? lazy(() => import('./components/NeuralCore'))
+  : DisabledNeuralCore;
+const KnowledgeBase = lazy(() => import('./components/KnowledgeBase'));
+
+type IdleWindow = Window & {
+  requestIdleCallback?: (callback: IdleRequestCallback, options?: IdleRequestOptions) => number;
+  cancelIdleCallback?: (handle: number) => void;
+};
 
 export default function App() {
   const setMousePosition = useNeuralStore((s) => s.setMousePosition);
   const setMouseInView = useNeuralStore((s) => s.setMouseInView);
+  const backgroundMode = useNeuralStore((s) => s.backgroundMode);
+  const fps = useNeuralStore((s) => s.fps);
   const emotionalFlash = useChatStore((s) => s.emotionalFlash);
+  const [runtimeProfile] = useState<NeuralRuntimeProfile>(() => detectNeuralRuntimeProfile());
+  const [loadNeuralCore, setLoadNeuralCore] = useState(false);
+  const [loadKnowledgeBase, setLoadKnowledgeBase] = useState(false);
+  const [hasPreparedNeuralData, setHasPreparedNeuralData] = useState(false);
+  const [performanceFallbackLocked, setPerformanceFallbackLocked] = useState(false);
 
-  // 启动时加载神经数据
+  const allowInteractiveNeuralCore =
+    ENABLE_NEURAL_3D_BUILD &&
+    !performanceFallbackLocked &&
+    (backgroundMode === 'interactive' || (backgroundMode === 'auto' && runtimeProfile.tier !== 'low'));
+  const shouldRenderFallbackBackground = !allowInteractiveNeuralCore || !loadNeuralCore;
+
+  const isNeuralCoreEligible = () => allowInteractiveNeuralCore;
+
+  const activateNeuralCore = () => {
+    if (loadNeuralCore || !isNeuralCoreEligible()) {
+      return false;
+    }
+
+    if (!hasPreparedNeuralData) {
+      void refreshNeuralData(runtimeProfile);
+      setHasPreparedNeuralData(true);
+    }
+
+    setLoadNeuralCore(true);
+    return true;
+  };
+
   useEffect(() => {
-    refreshNeuralData();
+    const idleWindow = window as IdleWindow;
+
+    let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+    let idleHandle: number | null = null;
+
+    const scheduleKnowledgeBase = () => {
+      setLoadKnowledgeBase(true);
+    };
+
+    if (typeof idleWindow.requestIdleCallback === 'function') {
+      idleHandle = idleWindow.requestIdleCallback(scheduleKnowledgeBase, { timeout: 1500 });
+    } else {
+      fallbackTimer = setTimeout(scheduleKnowledgeBase, 900);
+    }
+
+    return () => {
+      if (idleHandle !== null && typeof idleWindow.cancelIdleCallback === 'function') {
+        idleWindow.cancelIdleCallback(idleHandle);
+      }
+      if (fallbackTimer) clearTimeout(fallbackTimer);
+    };
   }, []);
+
+  useEffect(() => {
+    if (!loadNeuralCore && isNeuralCoreEligible()) {
+      activateNeuralCore();
+    }
+  }, [loadNeuralCore, backgroundMode, runtimeProfile.tier, performanceFallbackLocked]);
+
+  useEffect(() => {
+    if (backgroundMode !== 'auto') {
+      setPerformanceFallbackLocked(false);
+      return;
+    }
+
+    if (!loadNeuralCore || runtimeProfile.tier === 'low' || fps === 0 || fps >= 18) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      setPerformanceFallbackLocked(true);
+      setLoadNeuralCore(false);
+      setMouseInView(false);
+    }, 2500);
+
+    return () => window.clearTimeout(timer);
+  }, [backgroundMode, fps, loadNeuralCore, runtimeProfile.tier, setMouseInView]);
+
+  useEffect(() => {
+    if (backgroundMode !== 'lightweight') {
+      return;
+    }
+
+    setLoadNeuralCore(false);
+    setMouseInView(false);
+  }, [backgroundMode, setMouseInView]);
 
   // 躯体记忆轮询（每 5 秒更新粒子强度）
   const setSomaticIntensity = useNeuralStore((s) => s.setSomaticIntensity);
@@ -41,6 +138,12 @@ export default function App() {
   }, []);
 
   const handleMouseMove = (e: React.MouseEvent) => {
+    const shouldTrackPointer = loadNeuralCore || activateNeuralCore();
+    if (!shouldTrackPointer) {
+      return;
+    }
+
+    setMouseInView(true);
     setMousePosition(e.clientX, e.clientY);
   };
 
@@ -48,12 +151,35 @@ export default function App() {
     <div
       className="app-root"
       onMouseMove={handleMouseMove}
-      onMouseEnter={() => setMouseInView(true)}
-      onMouseLeave={() => setMouseInView(false)}
+      onClick={activateNeuralCore}
+      onTouchStart={activateNeuralCore}
+      onMouseEnter={() => {
+        if (loadNeuralCore) {
+          setMouseInView(true);
+        }
+      }}
+      onMouseLeave={() => {
+        if (loadNeuralCore) {
+          setMouseInView(false);
+        }
+      }}
     >
       {/* ===== 3D 全屏背景 ===== */}
-      <div className="canvas-layer">
-        <NeuralCore />
+      <div className={`canvas-layer${shouldRenderFallbackBackground ? ' canvas-layer-fallback' : ''}`}>
+        {shouldRenderFallbackBackground && (
+          <>
+            <div className="fallback-orbit fallback-orbit-a" />
+            <div className="fallback-orbit fallback-orbit-b" />
+            <div className="fallback-grid" />
+            <div className="fallback-glow fallback-glow-left" />
+            <div className="fallback-glow fallback-glow-right" />
+          </>
+        )}
+        {loadNeuralCore && (
+          <Suspense fallback={null}>
+            <NeuralCore />
+          </Suspense>
+        )}
       </div>
 
       {/* ===== 左区：灵魂控制台 (25%) ===== */}
@@ -73,8 +199,8 @@ export default function App() {
             </svg>
           </span>
           <h1 className="logo-text">
-            <span className="logo-cn">文曲星</span>
-            <span className="logo-en">.WenStar</span>
+            <span className="logo-cn">文曲星 CX</span>
+            <span className="logo-en">.WenStar-CX</span>
           </h1>
         </div>
 
@@ -111,11 +237,25 @@ export default function App() {
       </div>
 
       {/* 知识库浮层 */}
-      <KnowledgeBase />
+      {loadKnowledgeBase && (
+        <Suspense fallback={null}>
+          <KnowledgeBase />
+        </Suspense>
+      )}
 
       {/* 中心水印 */}
       <div className="center-hint">
-        <span>移动鼠标与神经节点交互</span>
+        <span>
+          {!ENABLE_NEURAL_3D_BUILD
+            ? '当前为轻量构建，已禁用 3D 背景'
+            : backgroundMode === 'lightweight' || !allowInteractiveNeuralCore
+            ? performanceFallbackLocked
+              ? '性能保护已切换到轻量星图背景'
+              : '当前设备使用轻量星图背景'
+            : loadNeuralCore
+              ? '移动鼠标与神经节点交互'
+              : '移动鼠标或轻触屏幕激活神经背景'}
+        </span>
       </div>
     </div>
   );

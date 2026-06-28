@@ -1,16 +1,16 @@
-// @ts-nocheck - S3-2 scaffolding, will be properly integrated after full refactor
 /**
- * post-process — 后处理流水线
+ * post-process — 兼容后处理流水线
  *
- * S3-2: 从 chat.ts 拆出的独立模块。
- * 职责：对话持久化、人物档案更新、关系图谱同步、主题追踪、
- *       M6 反馈信号、M8 年轮写入、高钙记忆晋升（异步）、质量评分
+ * 历史上这是从 chat.ts 提前拆出的脚手架文件，但主链路后来已迁移到
+ * `post-response-stage.ts` 与 `relationship-stage.ts`。这里保留一个与当前
+ * 公共接口一致的轻量兼容层，避免 `ts-nocheck` 继续掩盖漂移问题。
  */
 
-import type { ChatContext } from '../chat.js';
-import type { DNA } from '../../m1/types/dna.js';
-import type { M3Decision } from '../../m3/types/perception.js';
+import { extractRelations, storeRelations } from '../../app/knowledge/RelationshipExtractor.js';
+import type { DNA, EntityGene } from '../../m1/types/dna.js';
 import type { ScoredMemory } from '../../m2/types/index.js';
+import type { M3Decision, Perception24D } from '../../m3/types/perception.js';
+import type { ChatContext } from '../chat.js';
 
 export interface PostProcessInput {
   ctx: ChatContext;
@@ -24,97 +24,135 @@ export interface PostProcessInput {
   toneHint: string | null;
 }
 
+function isNamedPersonGene(gene: EntityGene): boolean {
+  return gene.type === 'person' && gene.name !== '我';
+}
+
+function buildM6Signal(
+  dna: DNA,
+  perception: Perception24D,
+  decision: M3Decision,
+  reply: string,
+): {
+  dimension: string;
+  direction: 'increase' | 'decrease';
+  delta: number;
+  e1_pleasure: number;
+  i2_intimacy: number;
+  c1_conflict: number;
+  calcium: number;
+  triggerEvent: string;
+} | null {
+  const dimension = dna.entity_genes
+    .filter((gene) => gene.type !== 'self')
+    .map((gene) => gene.name)
+    .find((name) => Boolean(name))
+    ?.substring(0, 30);
+
+  if (!dimension) return null;
+
+  const deltaMap = [0, 3, 8, 15] as const;
+
+  return {
+    dimension,
+    direction: perception.pleasure > 0 ? 'increase' : 'decrease',
+    delta: deltaMap[decision.enhanced.calcium_level] ?? 3,
+    e1_pleasure: perception.pleasure,
+    i2_intimacy: perception.intimacy,
+    c1_conflict: Math.max(0, perception.aggression + (1 - perception.safety)),
+    calcium: decision.enhanced.calcium_level,
+    triggerEvent: reply.substring(0, 60),
+  };
+}
+
 /**
- * 执行后处理（对话持久化 + 图谱同步 + M6/M7/M8 反馈）
- * 所有操作不阻塞主回复，通过 chatTaskQueue 异步执行
+ * 执行兼容后处理。
+ *
+ * 说明：
+ * - 主对话链路不再调用这里；
+ * - 这里保留与当前公共编排器一致的副作用语义，供旧导出方安全复用；
+ * - 所有失败都被吞掉并记录 warning，保持“非阻塞后处理”特性。
  */
 export async function executePostProcess(input: PostProcessInput): Promise<void> {
-  const { ctx, dna, message, reply, decision, role, memories, knowledgeBaseText } = input;
-  const p = decision.enhanced.perception;
-  const _cs = decision.enhanced.calcium_score;
-  const _cl = decision.enhanced.calcium_level;
-  const _rid = dna.dna_root_id;
+  const { ctx, dna, message, reply, decision } = input;
+  const perception = decision.enhanced.perception;
+  const calciumLevel = decision.enhanced.calcium_level;
+  const calciumScore = decision.enhanced.calcium_score;
 
-  // ① 对话持久化（砂金库）
-  // 已在 chat.ts:1670-1671 执行，此处不重复写入
-
-  // ② 人物档案更新（从 M1 实体）
   try {
-    const personGenes = dna.entity_genes.filter((g: any) => g.type === 'person' && g.name !== '我');
-    if (personGenes.length > 0 && ctx.m4?.getFamilyGraph) {
-      const fg = ctx.m4.getFamilyGraph();
-      for (const pg of personGenes) {
-        fg.updatePersonProfile(pg.name, {
-          last_mentioned: new Date().toISOString(),
-          mention_count: (fg.getPersonProfile(pg.name)?.mention_count || 0) + 1,
-        } as any);
-      }
+    const familyGraph = ctx.m4.getFamilyGraph();
+    const now = new Date().toISOString();
+    const personGenes = dna.entity_genes.filter(isNamedPersonGene);
+
+    for (const personGene of personGenes) {
+      const nextMentionCount = (familyGraph.getPersonProfile(personGene.name)?.mention_count ?? 0) + 1;
+      await familyGraph.updatePersonProfile(personGene.name, {
+        last_mentioned: now,
+        mention_count: nextMentionCount,
+      });
     }
   } catch (err) {
     console.warn('[PostProcess] 档案更新失败:', err);
   }
 
-  // ③ 关系图谱同步
   try {
-    if (ctx.m4 && ctx.storage?.getSQLite) {
-      const { extractRelations, storeRelations } = await import('../../app/knowledge/RelationshipExtractor.js');
-      const relations = extractRelations(message, dna.entity_genes);
-      if (relations.length > 0) {
-        const sqlite = ctx.storage.getSQLite();
-        const fg = ctx.m4.getFamilyGraph();
-        storeRelations(sqlite, relations, message, fg);
-      }
+    const relations = extractRelations(message);
+    if (relations.length > 0) {
+      const sqlite = ctx.storage.getSQLite();
+      const familyGraph = ctx.m4.getFamilyGraph();
+      storeRelations(sqlite, relations, message, familyGraph);
     }
   } catch (err) {
     console.warn('[PostProcess] 关系提取失败:', err);
   }
 
-  // ④ 主题追踪
   try {
-    if (ctx.topicTracker) {
-      ctx.topicTracker.record(message);
-    }
+    ctx.topicTracker.record(message);
   } catch (err) {
     console.warn('[PostProcess] 主题追踪失败:', err);
   }
 
-  // ⑤ 高钙记忆晋升 — 已由 chat.ts 双轨晋升（行2064）和 flushDialogGroup（行2247）处理
-  // 此处不再重复写入 memories 或 black_diamond
-
-  // ⑥ M6 反馈信号
   try {
     if (ctx.m6) {
-      ctx.m6.ingestFeedback(dna as any, decision as any, reply);
+      const signal = buildM6Signal(dna, perception, decision, reply);
+      if (signal) await ctx.m6.processSignal(signal);
     }
   } catch (err) {
     console.warn('[PostProcess] M6反馈失败:', err);
   }
 
-  // ⑦ M8 年轮写入
   try {
-    if (ctx.m8) {
-      ctx.m8.writeCycle({
-        dna_root_id: _rid,
-        input: message,
-        output: reply,
-        perception: p,
-        calcium: _cs,
-        emotion: decision.primary_emotion,
-      } as any);
+    if (ctx.m8 && calciumLevel >= 2) {
+      await ctx.m8.write({
+        sensory_anchor: message.substring(0, 30),
+        perception,
+        emotional_valence: decision.primary_emotion || '普通',
+        narrative_tag: dna.locus_path || 'general',
+        raw_input: message,
+        calcium_at_event: calciumScore,
+        write_source: 'async',
+      });
     }
   } catch (err) {
     console.warn('[PostProcess] M8写入失败:', err);
   }
 
-  // ⑧ M7 梦境触发（高钙化对话触发归纳）
   try {
-    if (_cl >= 2 && ctx.m7) {
-      ctx.m7.triggerInduction(dna as any, decision as any);
+    if (ctx.m7 && calciumLevel >= 2) {
+      const affectedTraits = dna.entity_genes
+        .filter((gene) => gene.type !== 'self')
+        .map((gene) => gene.name)
+        .filter((name) => Boolean(name))
+        .slice(0, 3);
+
+      ctx.m7.addDream({
+        source: 'chat_post_process',
+        content: `${message}\n${reply}`.substring(0, 200),
+        affected_traits: affectedTraits,
+        related_memory_id: dna.branch_id,
+      });
     }
   } catch (err) {
     console.warn('[PostProcess] M7梦境触发失败:', err);
   }
-
-  // ⑨ 知识库异步摄入（已在 chat.ts:2133 执行主调用，此处不重复）
-  // chat.ts 已完整处理：亲密检测→ingestFromConversation→异步入库
 }

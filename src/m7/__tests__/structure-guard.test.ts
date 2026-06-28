@@ -5,6 +5,9 @@
  * 修复: 验证 ConsolidationQueue↔DreamQueue、InductionScheduler↔DreamQueue 联动存在
  */
 import { describe, it, expect } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { M7Orchestrator, startM7Interval } from '../M7Orchestrator.js';
 import { DreamQueue } from '../DreamQueue.js';
 import { DreamInternalizer } from '../DreamInternalizer.js';
@@ -12,6 +15,16 @@ import { ClueTracker } from '../ClueTracker.js';
 import { ConsolidationQueue } from '../ConsolidationQueue.js';
 import { InductionScheduler } from '../InductionScheduler.js';
 import type { PendingDream, ClueEffectiveness, InteractionLog } from '../types/index.js';
+
+function withTempDreamFile<T>(fileName: string, run: (filePath: string) => T): T {
+  const dir = mkdtempSync(join(tmpdir(), 'wenstar-m7-test-'));
+  const filePath = join(dir, fileName);
+  try {
+    return run(filePath);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
 
 describe('[M7守卫] 类型接口', () => {
   it('PendingDream 结构', () => {
@@ -82,33 +95,31 @@ describe('[M7守卫] 类方法签名', () => {
 
 describe('[M7守卫] 核心功能', () => {
   it('DreamQueue shouldProcess 阈值10+24h超时', () => {
-    const tmp = '__m7_test_should.db';
-    try { require('node:fs').unlinkSync(tmp); } catch {}
-    const dq = new DreamQueue(tmp);
-    expect(dq.shouldProcess()).toBe(false);
-    // 加1条 → 仍不足
-    dq.add({ source: 'M3', content: 'test', affected_traits: ['extraversion'] });
-    expect(dq.shouldProcess()).toBe(false);
-    // shouldProcess 内部: >=10 或 任一条>=24h
-    expect(dq.getCount()).toBe(1);
-    expect(dq.getPending().length).toBe(1);
+    withTempDreamFile('should.json', (tmp) => {
+      const dq = new DreamQueue(tmp);
+      expect(dq.shouldProcess()).toBe(false);
+      dq.add({ source: 'M3', content: 'test', affected_traits: ['extraversion'] });
+      expect(dq.shouldProcess()).toBe(false);
+      expect(dq.getCount()).toBe(1);
+      expect(dq.getPending().length).toBe(1);
+    });
   });
   it('DreamQueue add/updateStatus/cleanResolved 不崩溃', () => {
-    const tmp = '__m7_test_crud.db';
-    try { require('node:fs').unlinkSync(tmp); } catch {}
-    const dq = new DreamQueue(tmp);
-    const d = dq.add({ source: 'M3', content: 'test', affected_traits: ['extraversion'] });
-    expect(d.status).toBe('pending');
-    dq.updateStatus(d.id, 'confirmed');
-    dq.cleanResolved();
-    expect(dq.getPending().length).toBe(0);
+    withTempDreamFile('crud.json', (tmp) => {
+      const dq = new DreamQueue(tmp);
+      const d = dq.add({ source: 'M3', content: 'test', affected_traits: ['extraversion'] });
+      expect(d.status).toBe('pending');
+      dq.updateStatus(d.id, 'confirmed');
+      dq.cleanResolved();
+      expect(dq.getPending().length).toBe(0);
+    });
   });
   it('ClueTracker record/getLogs 不崩溃', () => {
-    const tmp = '__m7_test_logs.db';
-    try { require('node:fs').unlinkSync(tmp); } catch {}
-    const ct = new (ClueTracker as any)(tmp);
-    ct.record({ user_clue: '猫', original_query: '上次', rewritten_query: '', clue_type: '物品', composite_score: 0.8, success: true, timestamp: new Date().toISOString() });
-    expect(ct.getLogs().length).toBe(1);
+    withTempDreamFile('logs.json', (tmp) => {
+      const ct = new (ClueTracker as any)(tmp);
+      ct.record({ user_clue: '猫', original_query: '上次', rewritten_query: '', clue_type: '物品', composite_score: 0.8, success: true, timestamp: new Date().toISOString() });
+      expect(ct.getLogs().length).toBe(1);
+    });
   });
   it('ConsolidationQueue 构造不崩溃', () => {
     const cq = new (ConsolidationQueue as any)();

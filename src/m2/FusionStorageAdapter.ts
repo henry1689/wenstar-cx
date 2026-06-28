@@ -300,9 +300,17 @@ export class FusionStorageAdapter {
   async getStatus(): Promise<StorageStatus> {
     this.ensureReady();
     const status = this.sqlite.getStatus();
+    const zoneRows = this.sqlite.queryAll<{ leaf_zone: string; c: number }>(
+      'SELECT leaf_zone, COUNT(*) as c FROM memories GROUP BY leaf_zone',
+    );
+    const zoneCounts = Object.fromEntries(
+      zoneRows
+        .filter((row) => typeof row.leaf_zone === 'string' && row.leaf_zone.length > 0)
+        .map((row) => [row.leaf_zone, row.c]),
+    );
     return {
       totalRecords: status.totalRecords,
-      zoneCounts: {},
+      zoneCounts,
       currentSeqPos: this.seqCounter,
       storagePath: this.dataDir,
     };

@@ -13,6 +13,9 @@
  */
 
 import { describe, it, expect } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { M6Orchestrator } from '../M6Orchestrator.js';
 import { SelfModelManager } from '../SelfModelManager.js';
 import { TraitEvolver } from '../TraitEvolver.js';
@@ -22,8 +25,26 @@ import { NarrativeBuilder } from '../NarrativeBuilder.js';
 import type {
   M6SelfModel, SelfModelTraits, Preference, Boundary,
   NarrativeLayer, CoreIdentityAnchors, EvolutionSignal, EvolutionDecision,
+  MutationAuditEntry, QuarantinedPreferenceMutation,
 } from '../types/index.js';
 import { DEFAULT_TRAITS, DEFAULT_ANCHORS } from '../types/index.js';
+
+function withTempSelfModel<T>(run: (manager: SelfModelManager) => T | Promise<T>): T | Promise<T> {
+  const dir = mkdtempSync(join(tmpdir(), 'wenstar-m6-test-'));
+  const manager = new SelfModelManager(join(dir, 'self_model.json'));
+  const cleanup = () => rmSync(dir, { recursive: true, force: true });
+  try {
+    const result = run(manager);
+    if (result && typeof (result as Promise<T>).then === 'function') {
+      return (result as Promise<T>).finally(cleanup);
+    }
+    cleanup();
+    return result;
+  } catch (err) {
+    cleanup();
+    throw err;
+  }
+}
 
 // ════════════════════════════════════════════════════════════════════
 // 第 1 组：类型接口形状守卫
@@ -33,10 +54,12 @@ describe('[M6守卫] types/index.ts 类型接口', () => {
   it('M6SelfModel 含 traits/preferences/boundaries/narrative_layers/version/last_updated', () => {
     const m: M6SelfModel = {
       traits: DEFAULT_TRAITS, preferences: [], boundaries: [],
-      narrative_layers: [], version: '1.0', last_updated: new Date().toISOString(),
+      narrative_layers: [], mutation_audit: [], quarantined_preferences: [],
+      rollback_snapshots: [], version: '1.0', last_updated: new Date().toISOString(),
     };
     expect(Object.keys(m.traits).length).toBe(5);
     expect(Array.isArray(m.preferences)).toBe(true);
+    expect(Array.isArray(m.mutation_audit)).toBe(true);
     expect(m.version).toBe('1.0');
   });
 
@@ -54,6 +77,27 @@ describe('[M6守卫] types/index.ts 类型接口', () => {
     const p: Preference = { name: '咖啡', type: 'like', strength: 0.5, mentionCount: 1, lastMentioned: new Date().toISOString(), source_entities: [] };
     expect(['like', 'dislike']).toContain(p.type);
     expect(p.strength).toBeGreaterThanOrEqual(0);
+  });
+
+  it('MutationAuditEntry 记录动作/目标/原因/时间', () => {
+    const entry: MutationAuditEntry = {
+      id: 'm6_1',
+      action: 'upsert_preference',
+      target: 'preference:咖啡',
+      reason: 'test',
+      timestamp: new Date().toISOString(),
+    };
+    expect(entry.action).toBe('upsert_preference');
+  });
+
+  it('QuarantinedPreferenceMutation 记录被隔离的偏好写入', () => {
+    const item: QuarantinedPreferenceMutation = {
+      name: '香菜',
+      attempted_type: 'dislike',
+      reason: 'need_stronger_evidence',
+      created_at: new Date().toISOString(),
+    };
+    expect(item.attempted_type).toBe('dislike');
   });
 
   it('Boundary 含 rule/severity/hitCount/lastHit/context', () => {
@@ -113,7 +157,10 @@ describe('[M6守卫] M6Orchestrator 方法签名', () => {
   it('代理方法 getBoundaries()', () => { expect(typeof proto.getBoundaries).toBe('function'); });
   it('代理方法 getNarrativeLayers()', () => { expect(typeof proto.getNarrativeLayers).toBe('function'); });
   it('代理方法 getAnchors()', () => { expect(typeof proto.getAnchors).toBe('function'); });
+  it('代理方法 getMutationAudit()', () => { expect(typeof proto.getMutationAudit).toBe('function'); });
+  it('代理方法 getQuarantinedPreferences()', () => { expect(typeof proto.getQuarantinedPreferences).toBe('function'); });
   it('代理方法 applyConfirmed()', () => { expect(typeof proto.applyConfirmed).toBe('function'); });
+  it('代理方法 rollbackToLastSnapshot()', () => { expect(typeof proto.rollbackToLastSnapshot).toBe('function'); });
 });
 
 describe('[M6守卫] SelfModelManager 方法签名', () => {
@@ -133,6 +180,10 @@ describe('[M6守卫] SelfModelManager 方法签名', () => {
   it('updateTraits()', () => { expect(typeof proto.updateTraits).toBe('function'); });
   it('checkCoreIdentity()', () => { expect(typeof proto.checkCoreIdentity).toBe('function'); });
   it('resetToDefault()', () => { expect(typeof proto.resetToDefault).toBe('function'); });
+  it('getMutationAudit()', () => { expect(typeof proto.getMutationAudit).toBe('function'); });
+  it('getQuarantinedPreferences()', () => { expect(typeof proto.getQuarantinedPreferences).toBe('function'); });
+  it('quarantinePreferenceMutation()', () => { expect(typeof proto.quarantinePreferenceMutation).toBe('function'); });
+  it('rollbackToLastSnapshot()', () => { expect(typeof proto.rollbackToLastSnapshot).toBe('function'); });
 });
 
 describe('[M6守卫] TraitEvolver 方法签名', () => {
@@ -169,84 +220,143 @@ describe('[M6守卫] NarrativeBuilder 方法签名', () => {
 
 describe('[M6守卫] 核心功能不变性', () => {
   it('mapToTrait 将实体名映射到大五人格维度', () => {
-    const manager = new SelfModelManager();
-    const evolver = new TraitEvolver(manager);
-    expect(evolver.mapToTrait('累')).toBe('neuroticism');
-    expect(evolver.mapToTrait('开心')).toBe('extraversion');
-    expect(evolver.mapToTrait('好奇')).toBe('openness');
-    expect(evolver.mapToTrait('工作')).toBe('conscientiousness');
-    expect(evolver.mapToTrait('共情')).toBe('agreeableness');
-    expect(evolver.mapToTrait('不存在')).toBeNull();
+    withTempSelfModel((manager) => {
+      const evolver = new TraitEvolver(manager);
+      expect(evolver.mapToTrait('累')).toBe('neuroticism');
+      expect(evolver.mapToTrait('开心')).toBe('extraversion');
+      expect(evolver.mapToTrait('好奇')).toBe('openness');
+      expect(evolver.mapToTrait('工作')).toBe('conscientiousness');
+      expect(evolver.mapToTrait('共情')).toBe('agreeableness');
+      expect(evolver.mapToTrait('不存在')).toBeNull();
+    });
   });
 
   it('proposeEvolution 对小幅度(≤5%)且不足5次信号返回 not applied', () => {
-    const manager = new SelfModelManager();
-    const evolver = new TraitEvolver(manager);
-    const result = evolver.proposeEvolution('开心', 'increase', 3);
-    expect(result.applied).toBe(false);
-    expect(result.reason).toContain('信号不足');
+    withTempSelfModel((manager) => {
+      const evolver = new TraitEvolver(manager);
+      const result = evolver.proposeEvolution('开心', 'increase', 3);
+      expect(result.applied).toBe(false);
+      expect(result.reason).toContain('信号不足');
+    });
   });
 
   it('applyConfirmed 不需要信号计数，直接演化', () => {
-    const manager = new SelfModelManager();
-    manager.resetToDefault(); // 从基线开始，避免之前测试轮次副作用
-    const evolver = new TraitEvolver(manager);
-    const before = manager.getTraits().extraversion;
-    const result = evolver.applyConfirmed('开心', 'increase', 10);
-    const after = manager.getTraits().extraversion;
-    if (result.applied) {
-      expect(after).toBeGreaterThan(before!);
-    }
+    withTempSelfModel((manager) => {
+      manager.resetToDefault(); // 从基线开始，避免之前测试轮次副作用
+      const evolver = new TraitEvolver(manager);
+      const before = manager.getTraits().extraversion;
+      const result = evolver.applyConfirmed('开心', 'increase', 10);
+      const after = manager.getTraits().extraversion;
+      if (result.applied) {
+        expect(after).toBeGreaterThan(before!);
+      }
+    });
   });
 
   it('NarrativeBuilder detectConflict 检测矛盾叙事', () => {
-    const manager = new SelfModelManager();
-    const builder = new NarrativeBuilder(manager);
-    builder.addLayer('我恨你', '吵架', 3);
-    const conflicts = builder.detectConflict('我喜欢你');
-    expect(conflicts.length).toBeGreaterThanOrEqual(1);
+    withTempSelfModel((manager) => {
+      const builder = new NarrativeBuilder(manager);
+      builder.addLayer('我恨你', '吵架', 3);
+      const conflicts = builder.detectConflict('我喜欢你');
+      expect(conflicts.length).toBeGreaterThanOrEqual(1);
+    });
   });
 
   it('NarrativeBuilder addLayer 钙质不足(calcium<2)不添加', () => {
-    const manager = new SelfModelManager();
-    const builder = new NarrativeBuilder(manager);
-    const before = manager.getNarrativeLayers().length;
-    builder.addLayer('测试', '测试', 1);
-    expect(manager.getNarrativeLayers().length).toBe(before);
+    withTempSelfModel((manager) => {
+      const builder = new NarrativeBuilder(manager);
+      const before = manager.getNarrativeLayers().length;
+      builder.addLayer('测试', '测试', 1);
+      expect(manager.getNarrativeLayers().length).toBe(before);
+    });
   });
 
   it('processSignal 钙质≥2时产生叙事层', async () => {
-    const m6 = new M6Orchestrator();
-    m6.manager.resetToDefault(); // 从基线开始，避免之前测试写入的"我恨你"冲突
-    const before = m6.getNarrativeLayers().length;
-    await m6.processSignal({
-      dimension: '开心', direction: 'increase', delta: 3,
-      e1_pleasure: 0.8, i2_intimacy: 0.4, c1_conflict: 0,
-      calcium: 2, triggerEvent: '今天真的好开心',
+    await withTempSelfModel(async (manager) => {
+      const m6 = new M6Orchestrator(manager);
+      m6.manager.resetToDefault(); // 从基线开始，避免之前测试写入的"我恨你"冲突
+      const before = m6.getNarrativeLayers().length;
+      await m6.processSignal({
+        dimension: '开心', direction: 'increase', delta: 3,
+        e1_pleasure: 0.8, i2_intimacy: 0.4, c1_conflict: 0,
+        calcium: 2, triggerEvent: '今天真的好开心',
+      });
+      const after = m6.getNarrativeLayers().length;
+      expect(after).toBeGreaterThanOrEqual(before);
+      if (after > before) {
+        const latest = m6.getNarrativeLayers()[m6.getNarrativeLayers().length - 1];
+        expect(latest.text).toContain('今天真的好开心');
+        expect(latest.text).not.toContain('多元感知');
+      }
     });
-    const after = m6.getNarrativeLayers().length;
-    // 叙事层应增加
-    expect(after).toBeGreaterThanOrEqual(before);
-    // 叙事文本应为 triggerEvent 而非"多元感知到强烈信号"
-    if (after > before) {
-      const latest = m6.getNarrativeLayers()[m6.getNarrativeLayers().length - 1];
-      expect(latest.text).toContain('今天真的好开心');
-      expect(latest.text).not.toContain('多元感知');
-    }
   });
 
   it('代理方法 getModel/getTraits 返回与 manager 相同的数据', () => {
-    const m6 = new M6Orchestrator();
-    const viaProxy = m6.getTraits();
-    const viaDirect = m6.manager.getTraits();
-    expect(viaProxy.openness).toBe(viaDirect.openness);
-    expect(viaProxy.extraversion).toBe(viaDirect.extraversion);
+    withTempSelfModel((manager) => {
+      const m6 = new M6Orchestrator(manager);
+      const viaProxy = m6.getTraits();
+      const viaDirect = m6.manager.getTraits();
+      expect(viaProxy.openness).toBe(viaDirect.openness);
+      expect(viaProxy.extraversion).toBe(viaDirect.extraversion);
+    });
   });
 
   it('maintenance 不崩溃', () => {
-    const m6 = new M6Orchestrator();
-    m6.maintenance();
-    expect(true).toBe(true); // 不崩溃即通过
+    withTempSelfModel((manager) => {
+      const m6 = new M6Orchestrator(manager);
+      m6.maintenance();
+      expect(true).toBe(true); // 不崩溃即通过
+    });
+  });
+
+  it('PreferenceManager 为新 like 写入 provenance 和审计', () => {
+    withTempSelfModel((manager) => {
+      const prefs = new PreferenceManager(manager);
+      prefs.recordMention('咖啡', 0.8, '我最喜欢咖啡');
+      const active = manager.getPreferences();
+      expect(active).toHaveLength(1);
+      expect(active[0].type).toBe('like');
+      expect(active[0].last_provenance?.source).toBe('conversation');
+      expect(manager.getMutationAudit().some((entry) => entry.action === 'upsert_preference')).toBe(true);
+    });
+  });
+
+  it('PreferenceManager 对弱证据 dislike 进入隔离区而不是直接写入', () => {
+    withTempSelfModel((manager) => {
+      const prefs = new PreferenceManager(manager);
+      prefs.recordMention('香菜', -0.35, '我不喜欢香菜');
+      expect(manager.getPreferences()).toHaveLength(0);
+      const quarantined = manager.getQuarantinedPreferences();
+      expect(quarantined).toHaveLength(1);
+      expect(quarantined[0].attempted_type).toBe('dislike');
+    });
+  });
+
+  it('SelfModelManager 可回滚到上一个快照', () => {
+    withTempSelfModel((manager) => {
+      manager.addPreference({
+        name: '咖啡',
+        type: 'like',
+        strength: 0.5,
+        mentionCount: 1,
+        lastMentioned: new Date().toISOString(),
+        source_entities: [],
+      });
+      manager.addPreference({
+        name: '茶',
+        type: 'like',
+        strength: 0.5,
+        mentionCount: 1,
+        lastMentioned: new Date().toISOString(),
+        source_entities: [],
+      });
+      expect(manager.getPreferences().map((p) => p.name)).toContain('茶');
+      const rolledBack = manager.rollbackToLastSnapshot();
+      expect(rolledBack).toBe(true);
+      const names = manager.getPreferences().map((p) => p.name);
+      expect(names).toContain('咖啡');
+      expect(names).not.toContain('茶');
+    });
   });
 });
 

@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { existsSync, unlinkSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { FamilyGraph } from '../FamilyGraph.js';
+import { buildDossierFromFlat } from '../FamilyGraphProfileHelpers.js';
 
 const TEST_DB = join(__dirname, '.test-family-graph.db');
 
@@ -83,5 +84,159 @@ describe('FamilyGraph — 自动推断', () => {
     );
     const summary = await graph.getFamilySummary();
     expect(summary.members.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('第三方家庭关系会同步写入结构化 dossier', async () => {
+    await graph.addPersonRelation('阿梅', 'mother_of', '林小雨', '妈妈');
+
+    const childProfile = graph.getFullProfile('林小雨');
+    const motherProfile = graph.getFullProfile('阿梅');
+
+    expect(childProfile?.familyNetwork.parents).toContain('妈妈阿梅');
+    expect(childProfile?.familyNetwork.extendedMembers).toEqual(expect.arrayContaining([
+      { name: '阿梅', relation: '妈妈', side: 'unknown', generation: 'parent' },
+    ]));
+    expect(motherProfile?.familyNetwork.children).toContain('孩子林小雨');
+  });
+
+  it('细亲属关系会同步写入 aunt/cousin 结构化 dossier', async () => {
+    await graph.addNode({ id: 'female-child', type: 'person', name: '林小雨' });
+    await graph.updatePersonProfile('林小雨', {
+      dossier: {
+        ...buildDossierFromFlat({
+          name: '林小雨',
+          relation_to_user: '',
+          last_mentioned: '',
+          mention_count: 0,
+        }, {}),
+        basicInfo: {
+          ...buildDossierFromFlat({
+            name: '林小雨',
+            relation_to_user: '',
+            last_mentioned: '',
+            mention_count: 0,
+          }, {}).basicInfo,
+          gender: '女',
+        },
+      },
+    });
+    await graph.addPersonRelation('徐敏', 'aunt_of', '林小雨', '姑姑');
+    await graph.addPersonRelation('徐薇', 'cousin_of', '林小雨', '表姐');
+
+    const auntProfile = graph.getFullProfile('徐敏');
+    const childProfile = graph.getFullProfile('林小雨');
+    const cousinProfile = graph.getFullProfile('徐薇');
+
+    expect(auntProfile?.familyNetwork.extendedMembers).toEqual(expect.arrayContaining([
+      { name: '林小雨', relation: '侄女', side: 'paternal', generation: 'child' },
+    ]));
+    expect(auntProfile?.familyNetwork.extended).toContain('侄女林小雨');
+    expect(childProfile?.familyNetwork.extendedMembers).toEqual(expect.arrayContaining([
+      { name: '徐敏', relation: '姑姑', side: 'paternal', generation: 'extended' },
+      { name: '徐薇', relation: '表姐', side: 'unknown', generation: 'peer' },
+    ]));
+    expect(childProfile?.familyNetwork.extended).toContain('姑姑徐敏');
+    expect(childProfile?.familyNetwork.extended).toContain('表姐徐薇');
+    expect(cousinProfile?.familyNetwork.extendedMembers).toEqual(expect.arrayContaining([
+      { name: '林小雨', relation: '表姐', side: 'unknown', generation: 'peer' },
+    ]));
+  });
+
+  it('getRelatedPersons 会按当前人物视角归一关系并去重', async () => {
+    await graph.addNode({ id: 'child-perspective', type: 'person', name: '林小雨' });
+    await graph.updatePersonProfile('林小雨', {
+      dossier: {
+        ...buildDossierFromFlat({
+          name: '林小雨',
+          relation_to_user: '',
+          last_mentioned: '',
+          mention_count: 0,
+        }, {}),
+        basicInfo: {
+          ...buildDossierFromFlat({
+            name: '林小雨',
+            relation_to_user: '',
+            last_mentioned: '',
+            mention_count: 0,
+          }, {}).basicInfo,
+          gender: '女',
+        },
+      },
+    });
+    await graph.addPersonRelation('阿梅', 'mother_of', '林小雨', '妈妈');
+    await graph.addPersonRelation('徐敏', 'aunt_of', '林小雨', '姑姑');
+
+    const childRelations = graph.getRelatedPersons('林小雨');
+    const motherRelations = graph.getRelatedPersons('阿梅');
+    const auntRelations = graph.getRelatedPersons('徐敏');
+
+    expect(childRelations.filter((item) => item.name === '阿梅')).toEqual([
+      { name: '阿梅', relation: 'mother_of', strength: 1 },
+    ]);
+    expect(childRelations.filter((item) => item.name === '徐敏')).toEqual([
+      { name: '徐敏', relation: 'aunt_of', strength: 1 },
+    ]);
+    expect(motherRelations.filter((item) => item.name === '林小雨')).toEqual([
+      { name: '林小雨', relation: 'daughter', strength: 1 },
+    ]);
+    expect(auntRelations.filter((item) => item.name === '林小雨')).toEqual([
+      { name: '林小雨', relation: 'junior_relative', strength: 1 },
+    ]);
+  });
+
+  it('getRelatedPersons 会把 spouse_of 和 parent_of 细化成角色化关系', async () => {
+    await graph.addNode({ id: 'self-role-facing', type: 'person', name: '林小雨' });
+    await graph.updatePersonProfile('林小雨', {
+      dossier: {
+        ...buildDossierFromFlat({
+          name: '林小雨',
+          relation_to_user: '',
+          last_mentioned: '',
+          mention_count: 0,
+        }, {}),
+        basicInfo: {
+          ...buildDossierFromFlat({
+            name: '林小雨',
+            relation_to_user: '',
+            last_mentioned: '',
+            mention_count: 0,
+          }, {}).basicInfo,
+          gender: '女',
+        },
+      },
+    });
+    await graph.addNode({ id: 'spouse-role-facing', type: 'person', name: '张伟' });
+    await graph.updatePersonProfile('张伟', {
+      dossier: {
+        ...buildDossierFromFlat({
+          name: '张伟',
+          relation_to_user: '',
+          last_mentioned: '',
+          mention_count: 0,
+        }, {}),
+        basicInfo: {
+          ...buildDossierFromFlat({
+            name: '张伟',
+            relation_to_user: '',
+            last_mentioned: '',
+            mention_count: 0,
+          }, {}).basicInfo,
+          gender: '男',
+        },
+      },
+    });
+    await graph.addNode({ id: 'parent-unknown-role-facing', type: 'person', name: '家长甲' });
+
+    await graph.addPersonRelation('林小雨', 'spouse_of', '张伟', '老公');
+    await graph.addPersonRelation('家长甲', 'parent_of', '林小雨', '家长');
+
+    const selfRelations = graph.getRelatedPersons('林小雨');
+
+    expect(selfRelations.filter((item) => item.name === '张伟')).toEqual([
+      { name: '张伟', relation: 'husband', strength: 1 },
+    ]);
+    expect(selfRelations.filter((item) => item.name === '家长甲')).toEqual([
+      { name: '家长甲', relation: 'parent_of', strength: 1 },
+    ]);
   });
 });

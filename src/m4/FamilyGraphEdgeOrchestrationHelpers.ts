@@ -1,4 +1,7 @@
 import type { FamilyNodeRow, EdgeRelationRow } from './FamilyGraphQueryHelpers.js';
+import { buildDossierFromFlat } from './FamilyGraphProfileHelpers.js';
+import { ensureStructuredFamilyNetwork, mergeFamilyNetworkMembers, type FamilyNetworkLike } from './FamilyNetworkParser.js';
+import type { PersonDossier, PersonProfile } from './FamilyGraphProfileHelpers.js';
 import type { FamilySummary, InferenceResult } from './types/graph.js';
 
 export interface EdgeOrchestrationContext {
@@ -12,6 +15,7 @@ export interface EdgeOrchestrationContext {
   addNode(node: { id: string; type: 'person' | 'place' | 'object' | 'concept'; name: string; aliases?: string[] }): Promise<void>;
   addEdge(edge: { id: string; source_id: string; target_id: string; relation: string }): Promise<void>;
   updatePersonProfile(personName: string, updates: Record<string, unknown>): Promise<void>;
+  getFullProfile(personName: string): PersonDossier | null;
   describeRelation(rel: string): string;
   describeSocialRelation(rel: string): string;
   uid(): string;
@@ -20,15 +24,232 @@ export interface EdgeOrchestrationContext {
 const FAMILY_REL_TYPES = new Set([
   'mother_of', 'father_of', 'spouse_of', 'sibling_of', 'child_of',
   'grandfather_of', 'grandmother_of', 'parent_of', 'grandchild_of',
+  'aunt_of', 'uncle_of', 'cousin_of',
 ]);
 
 const INTERNAL_KINSHIP_MAP: Record<string, string> = {
   '配偶': 'spouse_of', '恋人': 'spouse_of',
   '父亲': 'father_of', '母亲': 'mother_of', '儿子': 'child_of', '女儿': 'child_of', '子女': 'child_of',
   '兄弟': 'sibling_of', '姐妹': 'sibling_of',
+  '姑姑': 'aunt_of', '阿姨': 'aunt_of', '姨妈': 'aunt_of',
+  '舅舅': 'uncle_of', '叔叔': 'uncle_of',
+  '堂姐': 'cousin_of', '表姐': 'cousin_of', '堂妹': 'cousin_of', '表妹': 'cousin_of',
+  '堂哥': 'cousin_of', '表哥': 'cousin_of', '堂弟': 'cousin_of', '表弟': 'cousin_of', '表亲': 'cousin_of',
   '祖父': 'grandfather_of', '祖母': 'grandmother_of',
   '公婆': 'parent_of', '岳父母': 'parent_of',
 };
+
+function appendUnique(entries: string[] | undefined, value: string): string[] {
+  const next = [...(entries || [])];
+  if (!next.includes(value)) next.push(value);
+  return next;
+}
+
+function ensurePersonDossier(ctx: EdgeOrchestrationContext, personName: string): PersonDossier {
+  return ctx.getFullProfile(personName) ?? buildDossierFromFlat({
+    name: personName,
+    relation_to_user: '',
+    last_mentioned: '',
+    mention_count: 0,
+  } as Partial<PersonProfile>, {});
+}
+
+function invertSpouseLabel(label: string | undefined): string {
+  if (label === '老婆' || label === '妻子') return '老公';
+  if (label === '老公' || label === '丈夫') return '老婆';
+  return '配偶';
+}
+
+function normalizeCousinLabel(label: string | undefined): string {
+  if (label && ['堂姐', '表姐', '堂妹', '表妹', '堂哥', '表哥', '堂弟', '表弟', '表亲'].includes(label)) return label;
+  return '表亲';
+}
+
+function normalizeAuntLabel(label: string | undefined): string {
+  if (label && ['姑姑', '阿姨', '姨妈'].includes(label)) return label === '姨妈' ? '阿姨' : label;
+  return '阿姨';
+}
+
+function normalizeUncleLabel(label: string | undefined): string {
+  if (label && ['舅舅', '叔叔'].includes(label)) return label;
+  return '叔叔';
+}
+
+function inferGender(dossier: PersonDossier | null | undefined): 'male' | 'female' | 'unknown' {
+  const gender = dossier?.basicInfo?.gender;
+  if (gender === '男') return 'male';
+  if (gender === '女') return 'female';
+  return 'unknown';
+}
+
+function inferJuniorRelativeLabel(elderLabel: string, juniorDossier: PersonDossier | null | undefined): string {
+  const gender = inferGender(juniorDossier);
+  if (elderLabel === '姑姑' || elderLabel === '叔叔') {
+    if (gender === 'female') return '侄女';
+    if (gender === 'male') return '侄子';
+    return '侄辈';
+  }
+  if (gender === 'female') return '外甥女';
+  if (gender === 'male') return '外甥';
+  return '外甥辈';
+}
+
+function syncRelationIntoProfiles(
+  ctx: EdgeOrchestrationContext,
+  srcName: string,
+  relation: string,
+  tgtName: string,
+  relationHint?: string,
+): Promise<unknown[]> {
+  const srcDossier = ensurePersonDossier(ctx, srcName);
+  const tgtDossier = ensurePersonDossier(ctx, tgtName);
+  const srcFamily = ensureStructuredFamilyNetwork(srcDossier.familyNetwork as FamilyNetworkLike) as NonNullable<PersonDossier['familyNetwork']>;
+  const tgtFamily = ensureStructuredFamilyNetwork(tgtDossier.familyNetwork as FamilyNetworkLike) as NonNullable<PersonDossier['familyNetwork']>;
+  const srcUpdates: Record<string, unknown> = {};
+  const tgtUpdates: Record<string, unknown> = {};
+
+  switch (relation) {
+    case 'mother_of':
+      srcFamily.children = appendUnique(srcFamily.children, `孩子${tgtName}`);
+      tgtFamily.parents = appendUnique(tgtFamily.parents, `妈妈${srcName}`);
+      tgtFamily.extendedMembers = mergeFamilyNetworkMembers(tgtFamily.extendedMembers, [
+        { name: srcName, relation: '妈妈', side: 'unknown', generation: 'parent' },
+      ]);
+      srcUpdates.relation_to_user = `${tgtName}的妈妈`;
+      tgtUpdates.relation_to_user = `${srcName}的孩子`;
+      break;
+    case 'father_of':
+      srcFamily.children = appendUnique(srcFamily.children, `孩子${tgtName}`);
+      tgtFamily.parents = appendUnique(tgtFamily.parents, `爸爸${srcName}`);
+      tgtFamily.extendedMembers = mergeFamilyNetworkMembers(tgtFamily.extendedMembers, [
+        { name: srcName, relation: '爸爸', side: 'unknown', generation: 'parent' },
+      ]);
+      srcUpdates.relation_to_user = `${tgtName}的爸爸`;
+      tgtUpdates.relation_to_user = `${srcName}的孩子`;
+      break;
+    case 'child_of':
+      srcFamily.parents = appendUnique(srcFamily.parents, `${tgtName}（家长）`);
+      tgtFamily.children = appendUnique(tgtFamily.children, `${relationHint || '孩子'}${srcName}`);
+      tgtFamily.extendedMembers = mergeFamilyNetworkMembers(tgtFamily.extendedMembers, [
+        {
+          name: srcName,
+          relation: relationHint === '儿子' ? '儿子' : relationHint === '女儿' ? '女儿' : '孩子',
+          side: 'unknown',
+          generation: 'child',
+        },
+      ]);
+      srcUpdates.relation_to_user = `${tgtName}的孩子`;
+      tgtUpdates.relation_to_user = `${srcName}的家长`;
+      break;
+    case 'parent_of':
+      srcFamily.children = appendUnique(srcFamily.children, `孩子${tgtName}`);
+      tgtFamily.parents = appendUnique(tgtFamily.parents, `${srcName}（家长）`);
+      srcUpdates.relation_to_user = `${tgtName}的家长`;
+      tgtUpdates.relation_to_user = `${srcName}的孩子`;
+      break;
+    case 'spouse_of':
+      srcFamily.spouse = `${relationHint || '配偶'}${tgtName}`;
+      tgtFamily.spouse = `${invertSpouseLabel(relationHint)}${srcName}`;
+      srcFamily.extendedMembers = mergeFamilyNetworkMembers(srcFamily.extendedMembers, [
+        { name: tgtName, relation: relationHint === '老婆' || relationHint === '妻子' ? '老婆' : relationHint === '老公' || relationHint === '丈夫' ? '老公' : '家人', side: 'unknown', generation: 'peer' },
+      ]);
+      tgtFamily.extendedMembers = mergeFamilyNetworkMembers(tgtFamily.extendedMembers, [
+        { name: srcName, relation: invertSpouseLabel(relationHint), side: 'unknown', generation: 'peer' },
+      ]);
+      srcUpdates.relation_to_user = `${tgtName}的配偶`;
+      tgtUpdates.relation_to_user = `${srcName}的配偶`;
+      break;
+    case 'sibling_of':
+      srcFamily.siblings = appendUnique(srcFamily.siblings, `${relationHint || '兄弟姐妹'}${tgtName}`);
+      tgtFamily.siblings = appendUnique(tgtFamily.siblings, `兄弟姐妹${srcName}`);
+      srcFamily.extendedMembers = mergeFamilyNetworkMembers(srcFamily.extendedMembers, [
+        {
+          name: tgtName,
+          relation: relationHint === '哥哥' ? '哥哥' : relationHint === '弟弟' ? '弟弟' : relationHint === '姐姐' ? '姐姐' : relationHint === '妹妹' ? '妹妹' : '家人',
+          side: 'unknown',
+          generation: 'peer',
+        },
+      ]);
+      tgtFamily.extendedMembers = mergeFamilyNetworkMembers(tgtFamily.extendedMembers, [
+        { name: srcName, relation: '家人', side: 'unknown', generation: 'peer' },
+      ]);
+      srcUpdates.relation_to_user = `${tgtName}的兄弟姐妹`;
+      tgtUpdates.relation_to_user = `${srcName}的兄弟姐妹`;
+      break;
+    case 'aunt_of': {
+      const label = normalizeAuntLabel(relationHint);
+      const inverseLabel = inferJuniorRelativeLabel(label, tgtDossier);
+      srcFamily.extendedMembers = mergeFamilyNetworkMembers(srcFamily.extendedMembers, [
+        { name: tgtName, relation: inverseLabel, side: label === '姑姑' ? 'paternal' : 'maternal', generation: 'child' },
+      ]);
+      tgtFamily.extendedMembers = mergeFamilyNetworkMembers(tgtFamily.extendedMembers, [
+        { name: srcName, relation: label, side: label === '姑姑' ? 'paternal' : 'maternal', generation: 'extended' },
+      ]);
+      const sourceExtended = srcFamily.extended ? srcFamily.extended.split(/[、，,；;]/).map((item) => item.trim()).filter(Boolean) : [];
+      const existingExtended = tgtFamily.extended ? tgtFamily.extended.split(/[、，,；;]/).map((item) => item.trim()).filter(Boolean) : [];
+      if (!sourceExtended.includes(`${inverseLabel}${tgtName}`)) sourceExtended.push(`${inverseLabel}${tgtName}`);
+      srcFamily.extended = sourceExtended.join('、');
+      const raw = `${label}${srcName}`;
+      if (!existingExtended.includes(raw)) existingExtended.push(raw);
+      tgtFamily.extended = existingExtended.join('、');
+      srcUpdates.relation_to_user = `${tgtName}的${label}`;
+      tgtUpdates.relation_to_user = `${srcName}的${inverseLabel}`;
+      break;
+    }
+    case 'uncle_of': {
+      const label = normalizeUncleLabel(relationHint);
+      const inverseLabel = inferJuniorRelativeLabel(label, tgtDossier);
+      srcFamily.extendedMembers = mergeFamilyNetworkMembers(srcFamily.extendedMembers, [
+        { name: tgtName, relation: inverseLabel, side: label === '叔叔' ? 'paternal' : 'maternal', generation: 'child' },
+      ]);
+      tgtFamily.extendedMembers = mergeFamilyNetworkMembers(tgtFamily.extendedMembers, [
+        { name: srcName, relation: label, side: label === '叔叔' ? 'paternal' : 'maternal', generation: 'extended' },
+      ]);
+      const sourceExtended = srcFamily.extended ? srcFamily.extended.split(/[、，,；;]/).map((item) => item.trim()).filter(Boolean) : [];
+      const existingExtended = tgtFamily.extended ? tgtFamily.extended.split(/[、，,；;]/).map((item) => item.trim()).filter(Boolean) : [];
+      if (!sourceExtended.includes(`${inverseLabel}${tgtName}`)) sourceExtended.push(`${inverseLabel}${tgtName}`);
+      srcFamily.extended = sourceExtended.join('、');
+      const raw = `${label}${srcName}`;
+      if (!existingExtended.includes(raw)) existingExtended.push(raw);
+      tgtFamily.extended = existingExtended.join('、');
+      srcUpdates.relation_to_user = `${tgtName}的${label}`;
+      tgtUpdates.relation_to_user = `${srcName}的${inverseLabel}`;
+      break;
+    }
+    case 'cousin_of': {
+      const label = normalizeCousinLabel(relationHint);
+      srcFamily.extendedMembers = mergeFamilyNetworkMembers(srcFamily.extendedMembers, [
+        { name: tgtName, relation: label, side: 'unknown', generation: 'peer' },
+      ]);
+      tgtFamily.extendedMembers = mergeFamilyNetworkMembers(tgtFamily.extendedMembers, [
+        { name: srcName, relation: label, side: 'unknown', generation: 'peer' },
+      ]);
+      const srcExtended = srcFamily.extended ? srcFamily.extended.split(/[、，,；;]/).map((item) => item.trim()).filter(Boolean) : [];
+      const tgtExtended = tgtFamily.extended ? tgtFamily.extended.split(/[、，,；;]/).map((item) => item.trim()).filter(Boolean) : [];
+      const srcRaw = `${label}${tgtName}`;
+      const tgtRaw = `${label}${srcName}`;
+      if (!srcExtended.includes(srcRaw)) srcExtended.push(srcRaw);
+      if (!tgtExtended.includes(tgtRaw)) tgtExtended.push(tgtRaw);
+      srcFamily.extended = srcExtended.join('、');
+      tgtFamily.extended = tgtExtended.join('、');
+      srcUpdates.relation_to_user = `${tgtName}的${label}`;
+      tgtUpdates.relation_to_user = `${srcName}的${label}`;
+      break;
+    }
+    default:
+      return Promise.all([]);
+  }
+
+  srcDossier.familyNetwork = srcFamily;
+  tgtDossier.familyNetwork = tgtFamily;
+  srcUpdates.dossier = srcDossier;
+  tgtUpdates.dossier = tgtDossier;
+
+  return Promise.all([
+    ctx.updatePersonProfile(srcName, srcUpdates),
+    ctx.updatePersonProfile(tgtName, tgtUpdates),
+  ]);
+}
 
 export async function integrateSocialRelationWithContext(
   ctx: EdgeOrchestrationContext,
@@ -145,6 +366,7 @@ export async function addPersonRelationWithContext(
   relation: string,
   tgtName: string,
   reverseMap: Record<string, string>,
+  relationHint?: string,
 ): Promise<void> {
   const srcNodes = ctx.findNodeIdsByNameAndType(srcName, 'person');
   let srcId: string;
@@ -170,6 +392,7 @@ export async function addPersonRelationWithContext(
 
   if (ctx.hasEdgeRelation(srcId, tgtId, relation)) {
     console.log(`[PersonRelation] 边已存在: ${srcName} --${relation}--> ${tgtName}`);
+    await syncRelationIntoProfiles(ctx, srcName, relation, tgtName, relationHint);
     return;
   }
 
@@ -182,24 +405,7 @@ export async function addPersonRelationWithContext(
     console.log(`[PersonRelation] 创建反向边: ${tgtName} --${reverseRel}--> ${srcName}`);
   }
 
-  switch (relation) {
-    case 'child_of':
-      await ctx.updatePersonProfile(srcName, { relation_to_user: `${tgtName}的孩子` });
-      await ctx.updatePersonProfile(tgtName, { relation_to_user: `${srcName}的家长` });
-      break;
-    case 'parent_of':
-      await ctx.updatePersonProfile(srcName, { relation_to_user: `${tgtName}的家长` });
-      await ctx.updatePersonProfile(tgtName, { relation_to_user: `${srcName}的孩子` });
-      break;
-    case 'spouse_of':
-      await ctx.updatePersonProfile(srcName, { relation_to_user: `${tgtName}的配偶` });
-      await ctx.updatePersonProfile(tgtName, { relation_to_user: `${srcName}的配偶` });
-      break;
-    case 'sibling_of':
-      await ctx.updatePersonProfile(srcName, { relation_to_user: `${tgtName}的兄弟姐妹` });
-      await ctx.updatePersonProfile(tgtName, { relation_to_user: `${srcName}的兄弟姐妹` });
-      break;
-  }
+  await syncRelationIntoProfiles(ctx, srcName, relation, tgtName, relationHint);
 }
 
 export async function getSocialSummaryWithContext(

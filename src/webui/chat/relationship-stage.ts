@@ -1,4 +1,6 @@
 import { extractRelations, storeRelations, FAMILY_MAP, guessRelationOptions } from '../../app/knowledge/RelationshipExtractor.js';
+import { upsertRoleplayFact, type RoleplayFactPredicate } from '../../app/roleplay/RoleplayFactStore.js';
+import { getRoleplaySessionSnapshot } from '../../app/roleplay/RoleplaySessionState.js';
 
 type RelationshipStageContext = {
   storage: {
@@ -8,6 +10,7 @@ type RelationshipStageContext = {
     getFamilyGraph: () => {
       promoteSocialToFamily: (personName: string, relation: string, context: string) => Promise<unknown>;
       integrateSocialRelation: (personName: string, socialType: string, message: string) => Promise<unknown>;
+      addPersonRelation: (srcName: string, relation: string, tgtName: string, context?: string) => Promise<unknown>;
       getPersonProfile: (personName: string) => {
         relation_to_user?: string;
         occupation?: string;
@@ -37,18 +40,122 @@ export interface RelationshipStageOutput {
 export async function runRelationshipStage(input: RelationshipStageInput): Promise<RelationshipStageOutput> {
   const { message, reply, ctx, dna } = input;
   let knowledgeBaseText = input.knowledgeBaseText;
+  const roleplayState = getRoleplaySessionSnapshot();
+  const sqlite = ctx.storage.getSQLite() as {
+    writeRaw: (sql: string, params?: unknown[] | unknown, ...rest: unknown[]) => void;
+    queryAll: <T = any>(sql: string, params?: unknown[] | unknown, ...rest: unknown[]) => T[];
+  };
+  const toGraphFamilyRelation = (relation: string): string | null => {
+    switch (relation) {
+      case '父亲':
+        return 'father_of';
+      case '母亲':
+        return 'mother_of';
+      case '儿子':
+      case '女儿':
+      case '子女':
+        return 'child_of';
+      case '兄弟':
+      case '姐妹':
+        return 'sibling_of';
+      case '姑姑':
+      case '阿姨':
+        return 'aunt_of';
+      case '舅舅':
+      case '叔叔':
+        return 'uncle_of';
+      case '堂姐':
+      case '表姐':
+      case '堂妹':
+      case '表妹':
+      case '堂哥':
+      case '表哥':
+      case '堂弟':
+      case '表弟':
+      case '表亲':
+        return 'cousin_of';
+      case '配偶':
+      case '恋人':
+        return 'spouse_of';
+      case '祖父':
+        return 'grandfather_of';
+      case '祖母':
+        return 'grandmother_of';
+      case '公婆':
+      case '岳父母':
+        return 'parent_of';
+      default:
+        return null;
+    }
+  };
+
+  const persistRoleplayFacts = (): void => {
+    if (!roleplayState.active || !roleplayState.character || !roleplayState.sessionId) return;
+
+    const kinshipMap: Array<{ pattern: RegExp; predicate: RoleplayFactPredicate }> = [
+      { pattern: /(妈妈|母亲|妈)/, predicate: 'mother' },
+      { pattern: /(爸爸|父亲|爸)/, predicate: 'father' },
+      { pattern: /(姐姐|大姐)/, predicate: 'elder_sister' },
+      { pattern: /(妹妹)/, predicate: 'younger_sister' },
+      { pattern: /(哥哥)/, predicate: 'elder_brother' },
+      { pattern: /(弟弟)/, predicate: 'younger_brother' },
+      { pattern: /(堂姐|表姐)/, predicate: 'older_female_cousin' },
+      { pattern: /(堂妹|表妹)/, predicate: 'younger_female_cousin' },
+      { pattern: /(堂哥|表哥)/, predicate: 'older_male_cousin' },
+      { pattern: /(堂弟|表弟)/, predicate: 'younger_male_cousin' },
+      { pattern: /(表亲)/, predicate: 'cousin' },
+      { pattern: /(阿姨|姨妈)/, predicate: 'maternal_aunt' },
+      { pattern: /(姑姑)/, predicate: 'paternal_aunt' },
+      { pattern: /(舅舅)/, predicate: 'maternal_uncle' },
+      { pattern: /(叔叔)/, predicate: 'paternal_uncle' },
+      { pattern: /(老婆|妻子)/, predicate: 'wife' },
+      { pattern: /(老公|丈夫)/, predicate: 'husband' },
+      { pattern: /(同事)/, predicate: 'colleague' },
+      { pattern: /(朋友)/, predicate: 'friend' },
+    ];
+
+    for (const item of kinshipMap) {
+      if (!item.pattern.test(message)) continue;
+      const direct = message.match(new RegExp(String.raw`(?:你|她|他)?(?:的)?${item.pattern.source}(?:是|叫|就是)?([一-龥老小阿]{2,4})`));
+      const directObject = direct?.[direct.length - 1];
+      if (directObject) {
+        upsertRoleplayFact(sqlite, {
+          sessionId: roleplayState.sessionId,
+          roleplayName: roleplayState.character,
+          subjectName: roleplayState.character,
+          predicate: item.predicate,
+          objectName: directObject,
+          sourceMessage: message,
+          scope: 'taixu_confirmed',
+        });
+        return;
+      }
+      const reverse = message.match(new RegExp(String.raw`([一-龥老小阿]{2,4})是你(?:的)?${item.pattern.source}`));
+      if (reverse?.[1]) {
+        upsertRoleplayFact(sqlite, {
+          sessionId: roleplayState.sessionId,
+          roleplayName: roleplayState.character,
+          subjectName: roleplayState.character,
+          predicate: item.predicate,
+          objectName: reverse[1],
+          sourceMessage: message,
+          scope: 'taixu_confirmed',
+        });
+        return;
+      }
+    }
+  };
 
   try {
     const relations = extractRelations(message);
     if (relations.length > 0) {
-      const sqlite = ctx.storage.getSQLite();
       const stored = storeRelations(sqlite, relations, message, ctx.m4?.getFamilyGraph());
       if (stored > 0 && reply) {
         console.log('[Relations] 已记住: ' + relations.map((relation) => relation.personName).join(', '));
       }
 
       try {
-        const familyValues = new Set(['配偶', '恋人', '父亲', '母亲', '儿子', '女儿', '子女', '兄弟', '姐妹', '祖父', '祖母', '公婆', '岳父母']);
+        const familyValues = new Set(['配偶', '恋人', '父亲', '母亲', '儿子', '女儿', '子女', '兄弟', '姐妹', '姑姑', '阿姨', '舅舅', '叔叔', '堂姐', '表姐', '堂妹', '表妹', '堂哥', '表哥', '堂弟', '表弟', '表亲', '祖父', '祖母', '公婆', '岳父母']);
         const familyKeys = new Set(Object.keys(FAMILY_MAP));
         const socialTypeMap: Record<string, string> = {
           '同事': 'colleague_of', '同学': 'classmate_of', '室友': 'roommate_of',
@@ -60,6 +167,23 @@ export async function runRelationshipStage(input: RelationshipStageInput): Promi
         };
 
         for (const relation of relations) {
+          if (relation.relatedTo) {
+            const graphRelation = toGraphFamilyRelation(relation.relation);
+            if (graphRelation) {
+              try {
+                await ctx.m4.getFamilyGraph().addPersonRelation(
+                  relation.personName,
+                  graphRelation,
+                  relation.relatedTo,
+                  relation.rawRelation || relation.context,
+                );
+                continue;
+              } catch (err) {
+                console.warn('[SocialGraph] 第三方家庭关系同步失败:', err);
+              }
+            }
+          }
+
           if (familyValues.has(relation.relation) || familyKeys.has(relation.rawRelation)) {
             try {
               const graph = ctx.m4.getFamilyGraph();
@@ -95,6 +219,12 @@ export async function runRelationshipStage(input: RelationshipStageInput): Promi
     }
   } catch (err) {
     console.warn('[Relations] 关系归档失败:', err);
+  }
+
+  try {
+    persistRoleplayFacts();
+  } catch (err) {
+    console.warn('[RoleplayFacts] 角色关系归档失败:', err);
   }
 
   try {

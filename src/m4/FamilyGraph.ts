@@ -117,6 +117,10 @@ const KINSHIP_MAP: Record<string, string> = {
   '丈夫': 'spouse_of', '妻子': 'spouse_of',
   '哥哥': 'sibling_of', '弟弟': 'sibling_of',
   '姐姐': 'sibling_of', '妹妹': 'sibling_of',
+  '姑姑': 'aunt_of', '阿姨': 'aunt_of', '姨妈': 'aunt_of',
+  '舅舅': 'uncle_of', '叔叔': 'uncle_of',
+  '堂姐': 'cousin_of', '表姐': 'cousin_of', '堂妹': 'cousin_of', '表妹': 'cousin_of',
+  '堂哥': 'cousin_of', '表哥': 'cousin_of', '堂弟': 'cousin_of', '表弟': 'cousin_of', '表亲': 'cousin_of',
   '爷爷': 'grandfather_of', '奶奶': 'grandmother_of',
   '外公': 'grandfather_of', '外婆': 'grandmother_of',
   // FIX-2: 补充缺失的亲属称谓
@@ -155,6 +159,7 @@ const REVERSE_RELATION: Record<string, string> = {
   mother_of: 'child_of', father_of: 'child_of',
   spouse_of: 'spouse_of',
   sibling_of: 'sibling_of',
+  aunt_of: 'aunt_of', uncle_of: 'uncle_of', cousin_of: 'cousin_of',
   grandfather_of: 'grandchild_of', grandmother_of: 'grandchild_of',
   child_of: 'parent_of',
   grandchild_of: 'grandfather_of',
@@ -343,7 +348,7 @@ export class FamilyGraph implements FamilyGraphInterface {
    * @param context 上下文（可选，存到节点 properties）
    */
   async addPersonRelation(srcName: string, relation: string, tgtName: string, context?: string): Promise<void> {
-    await addPersonRelationWithContext(this.buildEdgeOrchestrationContext(), srcName, relation, tgtName, REVERSE_RELATION);
+    await addPersonRelationWithContext(this.buildEdgeOrchestrationContext(), srcName, relation, tgtName, REVERSE_RELATION, context);
   }
 
   /**
@@ -387,6 +392,7 @@ export class FamilyGraph implements FamilyGraphInterface {
     const map: Record<string, string> = {
       mother_of: '母亲', father_of: '父亲',
       spouse_of: '配偶', sibling_of: '兄弟姐妹',
+      aunt_of: '阿姨/姑姑', uncle_of: '舅舅/叔叔', cousin_of: '堂亲/表亲',
       child_of: '子女', grandfather_of: '爷爷', grandmother_of: '奶奶',
       grandchild_of: '孙辈', parent_of: '父母',
       lives_in: '居住在', close_to: '亲密',
@@ -516,6 +522,7 @@ export class FamilyGraph implements FamilyGraphInterface {
         this.addEdge(edge),
       updatePersonProfile: (personName: string, updates: Record<string, unknown>) =>
         this.updatePersonProfile(personName, updates as Partial<PersonProfile>),
+      getFullProfile: (personName: string) => this.getFullProfile(personName),
       describeRelation: (rel: string) => this.describeRelation(rel),
       describeSocialRelation: (rel: string) => this.describeSocialRelation(rel),
       uid: () => uid(),

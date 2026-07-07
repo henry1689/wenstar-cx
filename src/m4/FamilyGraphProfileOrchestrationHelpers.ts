@@ -10,6 +10,11 @@ import {
   extractRelationNote,
 } from './FamilyGraphProfileExtractionHelpers.js';
 import {
+  ensureStructuredFamilyNetwork,
+  extractFamilyMembersFromText,
+  mergeFamilyNetworkMembers,
+} from './FamilyNetworkParser.js';
+import {
   appendMemoryAnchor,
   migrateProfileToDossier,
   removeExpiredPendingItems,
@@ -168,6 +173,23 @@ export async function extractProfileFromTextWithContext(
   if (birthYear !== null) {
     queuePendingItem('basicInfo.birthYear', String(birthYear));
     extracted++;
+  }
+
+  const familyMembers = extractFamilyMembersFromText(conversationText, personName);
+  if (familyMembers.length > 0) {
+    const dossier = profileUpdates.dossier ?? ctx.getFullProfile(personName) ?? buildDossierFromFlat(profile, {});
+    const familyNetwork = ensureStructuredFamilyNetwork(dossier.familyNetwork);
+    familyNetwork.extendedMembers = mergeFamilyNetworkMembers(familyNetwork.extendedMembers, familyMembers);
+
+    const rawFragments = familyMembers.map((member) => `${member.relation}${member.name}`);
+    const existingExtended = familyNetwork.extended ? familyNetwork.extended.split(/[、，,；;]/).map((item) => item.trim()).filter(Boolean) : [];
+    for (const fragment of rawFragments) {
+      if (!existingExtended.includes(fragment)) existingExtended.push(fragment);
+    }
+    familyNetwork.extended = existingExtended.length > 0 ? existingExtended.join('、') : familyNetwork.extended;
+    dossier.familyNetwork = familyNetwork;
+    profileUpdates.dossier = dossier;
+    extracted += familyMembers.length;
   }
 
   for (const pending of extractPendingProfileItems(conversationText, personName)) {

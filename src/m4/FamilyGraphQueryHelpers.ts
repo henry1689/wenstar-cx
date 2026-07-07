@@ -34,6 +34,7 @@ export type RelatedNodeEdgeRow = FamilyNodeRow & {
 export type NamedRelationRow = {
   name: string;
   relation: string;
+  direction: 'outgoing' | 'incoming';
 };
 
 export type ReverseEdgeCandidateRow = {
@@ -128,11 +129,15 @@ export function getNamedRelationsForNode(
   nodeId: string,
 ): NamedRelationRow[] {
   const outgoing = query<NamedRelationRow>(
-    'SELECT n.name, e.relation FROM edges e JOIN nodes n ON e.target_id = n.id WHERE e.source_id = ?',
+    `SELECT n.name, e.relation, 'outgoing' as direction
+       FROM edges e JOIN nodes n ON e.target_id = n.id
+      WHERE e.source_id = ?`,
     [nodeId],
   );
   const incoming = query<NamedRelationRow>(
-    'SELECT n.name, e.relation FROM edges e JOIN nodes n ON e.source_id = n.id WHERE e.target_id = ?',
+    `SELECT n.name, e.relation, 'incoming' as direction
+       FROM edges e JOIN nodes n ON e.source_id = n.id
+      WHERE e.target_id = ?`,
     [nodeId],
   );
   return [...outgoing, ...incoming];

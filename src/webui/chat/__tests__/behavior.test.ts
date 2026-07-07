@@ -44,6 +44,7 @@ describe('[Chat行为] relationship-stage', () => {
       m4: {
         getFamilyGraph: () => ({
           integrateSocialRelation,
+          addPersonRelation: vi.fn().mockResolvedValue(undefined),
           promoteSocialToFamily: vi.fn().mockResolvedValue(undefined),
           getPersonProfile,
         }),
@@ -63,6 +64,70 @@ describe('[Chat行为] relationship-stage', () => {
     expect(result.knowledgeBaseText).toContain('【人物关系】');
     expect(result.knowledgeBaseText).toContain('小雅');
     expect(result.knowledgeBaseText).toContain('设计师');
+  });
+
+  it('会把第三方家庭关系同步到 FamilyGraph.addPersonRelation', async () => {
+    relationshipMocks.extractRelations.mockReturnValue([
+      { personName: '熊梓铭', relation: '儿子', rawRelation: '儿子', context: '熊梓铭是熊勇的儿子', relatedTo: '熊勇' },
+    ]);
+    relationshipMocks.storeRelations.mockReturnValue(1);
+
+    const addPersonRelation = vi.fn().mockResolvedValue(undefined);
+    const ctx: RelationshipStageContext = {
+      storage: { getSQLite: () => ({}) },
+      m4: {
+        getFamilyGraph: () => ({
+          integrateSocialRelation: vi.fn().mockResolvedValue(undefined),
+          addPersonRelation,
+          promoteSocialToFamily: vi.fn().mockResolvedValue(undefined),
+          getPersonProfile: vi.fn().mockReturnValue(null),
+        }),
+      },
+      conversationHistory: [],
+    };
+
+    await runRelationshipStage({
+      message: '熊梓铭是熊勇的儿子',
+      reply: '我记住了。',
+      ctx,
+      dna: { entity_genes: [] },
+      knowledgeBaseText: '原始知识',
+    });
+
+    expect(addPersonRelation).toHaveBeenCalledWith('熊梓铭', 'child_of', '熊勇', '儿子');
+  });
+
+  it('会把细亲属词同步为 aunt/cousin 级关系', async () => {
+    relationshipMocks.extractRelations.mockReturnValue([
+      { personName: '徐敏', relation: '姑姑', rawRelation: '姑姑', context: '徐敏是林小雨的姑姑', relatedTo: '林小雨' },
+      { personName: '徐薇', relation: '表姐', rawRelation: '表姐', context: '徐薇是林小雨的表姐', relatedTo: '林小雨' },
+    ]);
+    relationshipMocks.storeRelations.mockReturnValue(2);
+
+    const addPersonRelation = vi.fn().mockResolvedValue(undefined);
+    const ctx: RelationshipStageContext = {
+      storage: { getSQLite: () => ({}) },
+      m4: {
+        getFamilyGraph: () => ({
+          integrateSocialRelation: vi.fn().mockResolvedValue(undefined),
+          addPersonRelation,
+          promoteSocialToFamily: vi.fn().mockResolvedValue(undefined),
+          getPersonProfile: vi.fn().mockReturnValue(null),
+        }),
+      },
+      conversationHistory: [],
+    };
+
+    await runRelationshipStage({
+      message: '徐敏是林小雨的姑姑，徐薇是林小雨的表姐',
+      reply: '我记住了。',
+      ctx,
+      dna: { entity_genes: [] },
+      knowledgeBaseText: '原始知识',
+    });
+
+    expect(addPersonRelation).toHaveBeenCalledWith('徐敏', 'aunt_of', '林小雨', '姑姑');
+    expect(addPersonRelation).toHaveBeenCalledWith('徐薇', 'cousin_of', '林小雨', '表姐');
   });
 });
 

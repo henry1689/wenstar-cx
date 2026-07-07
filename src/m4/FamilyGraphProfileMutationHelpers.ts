@@ -3,6 +3,7 @@ import {
   calcProfileCompleteness,
   PROFILE_CONFLICT_PAIRS,
 } from './FamilyGraphProfileHelpers.js';
+import { ensureStructuredFamilyNetwork } from './FamilyNetworkParser.js';
 import type {
   PendingItem,
   PersonDossier,
@@ -65,6 +66,9 @@ export function mergePersonProfileUpdate(
   if (!merged.dossier) {
     merged.dossier = buildDossierFromFlat(merged, existing);
   }
+  if (merged.dossier.familyNetwork) {
+    merged.dossier.familyNetwork = ensureStructuredFamilyNetwork(merged.dossier.familyNetwork);
+  }
   if (updates.appearance && merged.dossier.imageTraits) {
     merged.dossier.imageTraits.looks = merged.dossier.imageTraits.looks || updates.appearance;
   }
@@ -122,7 +126,11 @@ export function appendMemoryAnchor(
 }
 
 export function ensureFullProfile(profile: PersonProfile): PersonDossier {
-  return profile.dossier ?? buildDossierFromFlat(profile, {});
+  const dossier = profile.dossier ?? buildDossierFromFlat(profile, {});
+  if (dossier.familyNetwork) {
+    dossier.familyNetwork = ensureStructuredFamilyNetwork(dossier.familyNetwork);
+  }
+  return dossier;
 }
 
 export function migrateProfileToDossier(
@@ -135,6 +143,9 @@ export function migrateProfileToDossier(
   }
   const profile: Partial<PersonProfile> = { ...properties, name: nodeName };
   properties.dossier = buildDossierFromFlat(profile, properties as Partial<PersonProfile>);
+  if ((properties.dossier as PersonDossier).familyNetwork) {
+    (properties.dossier as PersonDossier).familyNetwork = ensureStructuredFamilyNetwork((properties.dossier as PersonDossier).familyNetwork);
+  }
   properties.completeness = calcProfileCompleteness({ ...profile, dossier: properties.dossier as PersonDossier } as PersonProfile);
   return { changed: true, properties };
 }

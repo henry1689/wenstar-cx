@@ -11,6 +11,101 @@ export interface FamilyGraphReadModelContext {
   getRecentRelationLines(limit?: number): RelationLineRow[];
 }
 
+const OUTGOING_PERSPECTIVE_RELATION: Record<string, string> = {
+  mother_of: 'child_of',
+  father_of: 'child_of',
+  parent_of: 'child_of',
+  child_of: 'parent_of',
+  grandfather_of: 'grandchild_of',
+  grandmother_of: 'grandchild_of',
+  grandchild_of: 'grandparent_of',
+  spouse_of: 'spouse_of',
+  sibling_of: 'sibling_of',
+  aunt_of: 'junior_relative',
+  uncle_of: 'junior_relative',
+  cousin_of: 'cousin_of',
+  colleague_of: 'colleague_of',
+  classmate_of: 'classmate_of',
+  roommate_of: 'roommate_of',
+  boss_of: 'subordinate_of',
+  subordinate_of: 'boss_of',
+  client_of: 'server_of',
+  server_of: 'client_of',
+  friend_of: 'friend_of',
+  partner_of: 'partner_of',
+  neighbor_of: 'neighbor_of',
+  teacher_of: 'student_of',
+  student_of: 'teacher_of',
+  doctor_of: 'patient_of',
+  patient_of: 'doctor_of',
+  consultant_of: 'client_of',
+  acquaintance_of: 'acquaintance_of',
+};
+
+function getProfileGender(profile: PersonProfile | null): 'male' | 'female' | 'unknown' {
+  const gender = profile?.dossier?.basicInfo?.gender;
+  if (gender === '男') return 'male';
+  if (gender === '女') return 'female';
+  return 'unknown';
+}
+
+function refineRoleFacingFamilyRelation(ctx: FamilyGraphReadModelContext, relatedName: string, relation: string): string {
+  const gender = getProfileGender(ctx.getPersonProfile(relatedName));
+  switch (relation) {
+    case 'child_of':
+      if (gender === 'female') return 'daughter';
+      if (gender === 'male') return 'son';
+      return 'child_of';
+    case 'parent_of':
+      if (gender === 'female') return 'mother_of';
+      if (gender === 'male') return 'father_of';
+      return 'parent_of';
+    case 'spouse_of':
+      if (gender === 'female') return 'wife';
+      if (gender === 'male') return 'husband';
+      return 'spouse_of';
+    default:
+      return relation;
+  }
+}
+
+function normalizePerspectiveRelation(
+  ctx: FamilyGraphReadModelContext,
+  edge: NamedRelationRow,
+): string {
+  const normalized = edge.direction === 'incoming'
+    ? edge.relation
+    : (OUTGOING_PERSPECTIVE_RELATION[edge.relation] || edge.relation);
+  return refineRoleFacingFamilyRelation(ctx, edge.name, normalized);
+}
+
+function relationSpecificityScore(relation: string): number {
+  switch (relation) {
+    case 'mother_of':
+    case 'father_of':
+    case 'daughter':
+    case 'son':
+    case 'wife':
+    case 'husband':
+    case 'spouse_of':
+    case 'sibling_of':
+    case 'aunt_of':
+    case 'uncle_of':
+    case 'cousin_of':
+    case 'grandfather_of':
+    case 'grandmother_of':
+      return 5;
+    case 'child_of':
+    case 'parent_of':
+    case 'grandchild_of':
+    case 'grandparent_of':
+    case 'junior_relative':
+      return 4;
+    default:
+      return 2;
+  }
+}
+
 export function getPersonSummaryWithContext(
   ctx: FamilyGraphReadModelContext,
   personName: string,
@@ -42,9 +137,16 @@ export function searchPersonWithMemoriesWithContext(
   if (profile) {
     const nodes = ctx.findNodeIdsByNameAndType(personName, 'person');
     if (nodes.length > 0) {
+      const relationIndex = new Map<string, { name: string; relation: string; score: number }>();
       for (const edge of ctx.getNamedRelationsForNode(nodes[0].id)) {
-        relations.push({ name: edge.name, relation: edge.relation });
+        const relation = normalizePerspectiveRelation(ctx, edge);
+        const score = relationSpecificityScore(relation);
+        const existing = relationIndex.get(edge.name);
+        if (!existing || score > existing.score) {
+          relationIndex.set(edge.name, { name: edge.name, relation, score });
+        }
       }
+      relations.push(...[...relationIndex.values()].map(({ name, relation }) => ({ name, relation })));
     }
   }
 
@@ -55,15 +157,20 @@ export function getRelatedPersonsWithContext(
   ctx: FamilyGraphReadModelContext,
   personName: string,
 ): Array<{ name: string; relation: string; strength: number }> {
-  const results: Array<{ name: string; relation: string; strength: number }> = [];
+  const relationIndex = new Map<string, { name: string; relation: string; strength: number; score: number }>();
   const nodes = ctx.findNodeIdsByNameAndType(personName, 'person');
-  if (nodes.length === 0) return results;
+  if (nodes.length === 0) return [];
 
   for (const edge of ctx.getNamedRelationsForNode(nodes[0].id)) {
-    results.push({ name: edge.name, relation: edge.relation, strength: 1.0 });
+    const relation = normalizePerspectiveRelation(ctx, edge);
+    const score = relationSpecificityScore(relation);
+    const existing = relationIndex.get(edge.name);
+    if (!existing || score > existing.score) {
+      relationIndex.set(edge.name, { name: edge.name, relation, strength: 1.0, score });
+    }
   }
 
-  return results;
+  return [...relationIndex.values()].map(({ name, relation, strength }) => ({ name, relation, strength }));
 }
 
 export function getRelatedPersonsBatchWithContext(

@@ -27,7 +27,7 @@ const SURNAMES = new Set(
 export const ALLOWED_RELATIONS = new Set([
   // 家族边
   'mother_of','father_of','parent_of','child_of','spouse_of','sibling_of',
-  'grandfather_of','grandmother_of','grandchild_of',
+  'grandfather_of','grandmother_of','grandchild_of','aunt_of','uncle_of','cousin_of',
   // 社交边
   'colleague_of','classmate_of','friend_of','client_of','boss_of',
   'subordinate_of','partner_of','neighbor_of','teacher_of','student_of',

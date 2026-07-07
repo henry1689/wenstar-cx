@@ -37,6 +37,13 @@ export type LegacyProfileFields = {
   description?: string;
 };
 
+export interface FamilyNetworkMember {
+  name: string;
+  relation: string;
+  side?: 'maternal' | 'paternal' | 'unknown';
+  generation?: 'parent' | 'peer' | 'child' | 'extended';
+}
+
 export interface PersonDossier {
   basicInfo: {
     gender?: string;
@@ -115,6 +122,7 @@ export interface PersonDossier {
     children?: string[];
     siblings?: string[];
     extended?: string;
+    extendedMembers?: FamilyNetworkMember[];
   };
   health: {
     condition?: string;
@@ -246,7 +254,7 @@ export function buildDossierFromFlat(
     },
     familyNetwork: {
       parents: undefined, spouse: undefined, children: undefined,
-      siblings: undefined, extended: undefined,
+      siblings: undefined, extended: undefined, extendedMembers: undefined,
     },
     health: {
       condition: undefined, medicalHistory: undefined, allergies: undefined, lifestyle: undefined,
